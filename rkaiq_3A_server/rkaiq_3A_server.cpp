@@ -32,6 +32,12 @@
 
 #define IQ_PATH "/etc/iqfiles/"
 
+enum server_3a_state {
+    SERVER_3A_STATE_INITED,
+    SERVER_3A_STATE_STARTED,
+    SERVER_3A_STATE_STOPED,
+};
+
 static int silent = 0;
 static int width = 2688;
 static int height = 1520;
@@ -47,6 +53,7 @@ struct rkaiq_media_info {
     char mdev_path[32];
     int available;
     rk_aiq_sys_ctx_t* aiq_ctx;
+    enum server_3a_state state;
 
     pthread_t pid;
 };
@@ -154,16 +161,27 @@ static void init_engine(struct rkaiq_media_info *media_info)
         ERR("rkaiq engine prepare failed !\n");
         exit(-1);
     }
+
+    media_info->state = SERVER_3A_STATE_INITED;
 }
 
 static void start_engine(struct rkaiq_media_info *media_info)
 {
+    if (media_info->state != SERVER_3A_STATE_INITED) {
+        if (rk_aiq_uapi2_sysctl_prepare(media_info->aiq_ctx,
+                    width, height, RK_AIQ_WORKING_MODE_NORMAL)) {
+            ERR("rkaiq engine prepare failed !\n");
+            exit(-1);
+        }
+    }
+
     DBG("device manager start\n");
     rk_aiq_uapi2_sysctl_start(media_info->aiq_ctx);
     if (media_info->aiq_ctx == NULL) {
         ERR("rkisp_init engine failed\n");
         exit(-1);
     } else {
+        media_info->state = SERVER_3A_STATE_STARTED;
         DBG("rkisp_init engine succeed\n");
     }
 }
@@ -171,6 +189,7 @@ static void start_engine(struct rkaiq_media_info *media_info)
 static void stop_engine(struct rkaiq_media_info *media_info)
 {
     rk_aiq_uapi2_sysctl_stop(media_info->aiq_ctx, false);
+    media_info->state = SERVER_3A_STATE_STOPED;
 }
 
 static void deinit_engine(struct rkaiq_media_info *media_info)
