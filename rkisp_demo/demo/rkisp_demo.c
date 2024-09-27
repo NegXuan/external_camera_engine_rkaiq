@@ -1195,6 +1195,8 @@ static int read_frame(demo_context_t *ctx)
 {
     struct v4l2_buffer buf;
     int i, bytesused;
+    int buf_fd = -1;
+    void* buf_addr = NULL;
 
     while (ctx->use_poll) {
         fd_set fds;
@@ -1244,13 +1246,11 @@ static int read_frame(demo_context_t *ctx)
     else
         bytesused = buf.bytesused;
 
-#if ISPDEMO_ENABLE_DRM
-#ifdef ISPFEC_API
-    int buf_fd = -1;
-    void* buf_addr = NULL;
-
     buf_fd = ctx->buffers[i].export_fd;
     buf_addr = ctx->buffers[i].start;
+
+#if ISPDEMO_ENABLE_DRM
+#ifdef ISPFEC_API
 
     int dstFd = g_drm_buf_pic_out.dmabuf_fd;
     buf_fd = dstFd;
@@ -1271,22 +1271,48 @@ static int read_frame(demo_context_t *ctx)
         else
             dispHeight = ctx->height;
 
-#if ISPDEMO_ENABLE_RGA
+#ifndef Android
+#ifndef NO_RGA_DISPLAY
         if (strlen(ctx->dev_name) && strlen(ctx->dev_name2)) {
-            if (ctx->dev_using == 1) {
-#ifdef ISPFEC_API
+            if (ctx->dev_using == 1)
                 display_win1(buf_addr, buf_fd,  RK_FORMAT_YCbCr_420_SP, dispWidth, dispHeight, 0);
-#else
-                display_win1(ctx->buffers[i].start, ctx->buffers[i].export_fd,  RK_FORMAT_YCbCr_420_SP, dispWidth, dispHeight, 0);
-#endif
-            } else {
-#ifdef ISPFEC_API
+            else
                 display_win2(buf_addr, buf_fd,  RK_FORMAT_YCbCr_420_SP, dispWidth, dispHeight, 0);
-#else
-                display_win2(ctx->buffers[i].start, ctx->buffers[i].export_fd,  RK_FORMAT_YCbCr_420_SP, dispWidth, dispHeight, 0);
-#endif
-            }
         } else {
+            drmDspFrame(ctx->width, ctx->height, dispWidth, dispHeight, buf_fd, buf_addr, DRM_FORMAT_NV12);
+        }
+#else
+        {
+            drmDspFrame(ctx->width, ctx->height, dispWidth, dispHeight, buf_fd, buf_addr, DRM_FORMAT_NV12);
+        }
+#endif
+#else
+        drmDspFrame(ctx->width, ctx->height, dispWidth, dispHeight, buf_fd, buf_addr, DRM_FORMAT_NV12);
+#endif
+    }
+
+    process_image(buf_addr,  buf.sequence, bytesused, ctx);
+
+#endif
+/*
+#if ISPDEMO_ENABLE_RGA
+		if (strlen(ctx->dev_name) && strlen(ctx->dev_name2)) {
+            if (ctx->dev_using == 1) {
+//#ifdef ISPFEC_API
+                display_win1(buf_addr, buf_fd,  RK_FORMAT_YCbCr_420_SP, dispWidth, dispHeight, 0);
+//#else
+//               display_win1(ctx->buffers[i].start, ctx->buffers[i].export_fd,  RK_FORMAT_YCbCr_420_SP, dispWidth, dispHeight, 0);
+//#endif
+            } else {
+//#ifdef ISPFEC_API
+                display_win2(buf_addr, buf_fd,  RK_FORMAT_YCbCr_420_SP, dispWidth, dispHeight, 0);
+//#else
+ //               display_win2(ctx->buffers[i].start, ctx->buffers[i].export_fd,  RK_FORMAT_YCbCr_420_SP, dispWidth, dispHeight, 0);
+//#endif
+            }
+		}
+		else 
+		{
 #else
         {
 #endif
@@ -1319,6 +1345,7 @@ static int read_frame(demo_context_t *ctx)
     printf("sensor gain = %f ,wbgain=[%f,%f]\n", aColor_sw_info.sensorGain, aColor_sw_info.awbGain[0], aColor_sw_info.awbGain[1]);
     rk_aiq_uapi2_setAcolorSwInfo(ctx->aiq_ctx, aColor_sw_info); //ctx->aiq_ctx is slave camera
 #endif
+*/
 
     if (-1 == xioctl(ctx->fd, VIDIOC_QBUF, &buf))
         errno_exit(ctx, "VIDIOC_QBUF");
@@ -3264,7 +3291,7 @@ int main(int argc, char **argv)
     g_ispfec_cfg.out_height    = main_ctx.height;
     g_ispfec_cfg.in_fourcc = 0;
     g_ispfec_cfg.out_fourcc = 0;
-#if 1
+#if 0
     g_ispfec_cfg.mesh_upd_mode = RK_ISPFEC_UPDATE_MESH_FROM_FILE;
     strcpy(g_ispfec_cfg.u.mesh_file_path, "/etc/iqfiles/FEC_mesh_3840_2160_imx415_3.6mm/");
     strcpy(g_ispfec_cfg.mesh_xint.mesh_file, "meshxi_level0.bin");
@@ -3272,16 +3299,21 @@ int main(int argc, char **argv)
     strcpy(g_ispfec_cfg.mesh_yint.mesh_file, "meshyi_level0.bin");
     strcpy(g_ispfec_cfg.mesh_yfra.mesh_file, "meshyf_level0.bin");
 #else
+//	"light_center":	[1972.217856, 1131.864192],
+//	"coefficient":	[-2481.91735291465, 0.000445992973132474, -2.5065671345009e-007, 8.400715306e-011]
+//	"light_center":	[1981.802496, 1136.536704],
+//	"coefficient":	[-2492.8550535366, 0.000334449402054659, -1.4856567966568e-007, 5.989285856e-011]
     g_ispfec_cfg.mesh_upd_mode = RK_ISPFEC_UPDATE_MESH_ONLINE;
-    g_ispfec_cfg.u.mesh_online.light_center[0] = 1956.3909119999998438;
-    g_ispfec_cfg.u.mesh_online.light_center[1] = 1140.6355200000000422;
-    g_ispfec_cfg.u.mesh_online.coeff[0] = -2819.4072493821618081;
-    g_ispfec_cfg.u.mesh_online.coeff[1] = 0.0000316126581792;
-    g_ispfec_cfg.u.mesh_online.coeff[2] = 0.0000000688410142;
-    g_ispfec_cfg.u.mesh_online.coeff[3] = -0.0000000000130686;
-    g_ispfec_cfg.u.mesh_online.correct_level = 250;
+    g_ispfec_cfg.u.mesh_online.light_center[0] = 1981.802496;
+    g_ispfec_cfg.u.mesh_online.light_center[1] = 1136.536704;
+    g_ispfec_cfg.u.mesh_online.coeff[0] = -2492.8550535366;
+    g_ispfec_cfg.u.mesh_online.coeff[1] = 0.000334449402054659;
+    g_ispfec_cfg.u.mesh_online.coeff[2] = -1.4856567966568e-007;
+    g_ispfec_cfg.u.mesh_online.coeff[3] = 5.989285856e-011;
+    g_ispfec_cfg.u.mesh_online.correct_level = 200;
     g_ispfec_cfg.u.mesh_online.direction = RK_ISPFEC_CORRECT_DIRECTION_XY;
-    g_ispfec_cfg.u.mesh_online.style = RK_ISPFEC_KEEP_ASPECT_RATIO_REDUCE_FOV;
+//    g_ispfec_cfg.u.mesh_online.style = RK_ISPFEC_KEEP_ASPECT_RATIO_REDUCE_FOV;
+    g_ispfec_cfg.u.mesh_online.style = RK_ISPFEC_COMPRES_IMAGE_KEEP_FOV,
 #endif
     init_ispfec_bufs(&g_ispfec_cfg);
     g_ispfec_ctx = rk_ispfec_api_init(&g_ispfec_cfg);

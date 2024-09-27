@@ -42,6 +42,7 @@ set(ISP_FEC_STATIC_LIB_ARS)
 set(STATIC_LIB_PREFIX $<TARGET_FILE:)
 set(STATIC_LIB_SUFFIX >)
 
+set(RK_GDC_GEN_MESH_ONLINE true)
 if(RK_GDC_GEN_MESH_ONLINE)
 	list(APPEND IspFec_SRC
 	     src/gen_mesh/genMesh.cpp

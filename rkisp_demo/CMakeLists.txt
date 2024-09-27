@@ -104,7 +104,7 @@ if (ENABLE_SMARTIR_API)
     add_compile_options(-DSAMPLE_SMART_IR)
 endif()
 
-# set(ENABLE_ISPFEC_API true)
+set(ENABLE_ISPFEC_API true)
 if (ENABLE_ISPFEC_API)
 	set(ISPFEC_INSTALLED_DIR ${PROJECT_SOURCE_DIR}/../IspFec/build/${OS}/output/${ARCH}/installed/)
 	set(ISPFEC_INCLUDE_DIR ${ISPFEC_INSTALLED_DIR}/include/)
