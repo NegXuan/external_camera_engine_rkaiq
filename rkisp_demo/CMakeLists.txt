@@ -239,3 +239,6 @@ else ()
 endif()
 target_link_libraries(rkisp_demo
     m)
+
+install(TARGETS rkisp_demo
+	RUNTIME DESTINATION /usr/bin)
