@@ -1,13 +1,10 @@
 /*
- * V4L2 video capture example
- * AUTHOT : Jacob Chen
- * DATA : 2018-02-25
+ * rkisp_demo for stream from FEC to MPI
+ * AUTHOT : Gray Huang
+ * DATA : 2024-10-30
  */
 
-//#define _GNU_SOURCE
 #include <stdio.h>
-//#include <stdlib.h>
-//#include <string.h>
 #include <assert.h>
 #include <getopt.h> /* getopt_long() */
 #include <fcntl.h> /* low-level i/o */
@@ -46,12 +43,6 @@
 #include "display.h"
 #include "rga.h"
 #endif
-//#include <list>
-//#include <vector>
-//#include <string>
-//#include <algorithm>
-
-
 
 #define CLEAR(x) memset(&(x), 0, sizeof(x))
 #define FMT_NUM_PLANES 1
@@ -66,16 +57,7 @@
 #define DEFAULT_CAPTURE_RAW_PATH "/tmp/capture_image"
 #endif
 #define CAPTURE_CNT_FILENAME ".capture_cnt"
-// #define ENABLE_UAPI_TEST
 #define IQFILE_PATH_MAX_LEN 256
-// #define CUSTOM_AE_DEMO_TEST
-// #define CUSTOM_GROUP_AE_DEMO_TEST
-//#define CUSTOM_AWB_DEMO_TEST
-// #define TEST_MEMS_SENSOR_INTF
-// #define CUSTOM_AF_DEMO_TEST
-// #define CUSTOM_GROUP_AWB_DEMO_TEST
-// #define OTP_API_TEST
-//#define COLOR_CONSISTENCY_TEST
 #define LOOP_QUEUE_ONE_RAW_IMAGE
 #define DEMO_DISPLAY_TO_HDMI       1
 #define DEMO_DISPLAY_TO_DSI        2
@@ -118,9 +100,8 @@ enum TEST_CTL_TYPE {
     TEST_CTL_TYPE_REPEAT_PREPARE_START_STOP,
 };
 
-static struct termios oldt;
 static int silent;
-static demo_context_t *g_main_ctx = NULL,  *g_second_ctx = NULL, *g_third_ctx = NULL, *g_fourth_ctx = NULL, *g_fifth_ctx = NULL;
+static demo_context_t *g_main_ctx = NULL, *g_second_ctx = NULL;
 static bool _if_quit = false;
 
 #ifdef ISPFEC_API
@@ -268,31 +249,6 @@ void deinit_ispfec_bufs()
 }
 #endif
 
-//restore terminal settings
-void restore_terminal_settings(void)
-{
-    // Apply saved settings
-    tcsetattr(0, TCSANOW, &oldt);
-}
-
-//make terminal read 1 char at a time
-void disable_terminal_return(void)
-{
-    struct termios newt;
-
-    //save terminal settings
-    tcgetattr(0, &oldt);
-    //init new settings
-    newt = oldt;
-    //change settings
-    newt.c_lflag &= ~(ICANON | ECHO);
-    //apply settings
-    tcsetattr(0, TCSANOW, &newt);
-
-    //make sure settings will be restored when program ends
-    atexit(restore_terminal_settings);
-}
-
 char* get_dev_name(demo_context_t* ctx)
 {
     if (ctx->dev_using == 1)
@@ -316,730 +272,30 @@ char* get_sensor_name(demo_context_t* ctx)
     return ctx->sns_name;
 }
 
-void test_update_iqfile(const demo_context_t* demo_ctx)
-{
-    char iqfile[IQFILE_PATH_MAX_LEN] = {0};
-
-    printf("\nspecial an new iqfile:\n");
-    strcat(iqfile, demo_ctx->iqpath);
-    strcat(iqfile, "/");
-    if (fgets(iqfile + strlen(iqfile), IQFILE_PATH_MAX_LEN, stdin) != NULL) {
-        char* json = strstr(iqfile, "json");
-
-        if (!json) {
-            printf("[AIQ]input is not an valide json:%s\n", iqfile);
-            return;
-        }
-
-        /* fgets may add '\n' in the end of input, delete it */
-        json += strlen("json");
-        *json = '\0';
-
-        printf("[AIQ] appling new iq file:%s\n", iqfile);
-
-        rk_aiq_uapi2_sysctl_updateIq(demo_ctx->aiq_ctx, iqfile);
-    }
-}
-
-#if 0
-static int set_ae_onoff(const rk_aiq_sys_ctx_t* ctx, bool onoff);
-void test_imgproc(const demo_context_t* demo_ctx) {
-
-    if (demo_ctx == NULL) {
-        return;
-    }
-
-    const rk_aiq_sys_ctx_t* ctx = (const rk_aiq_sys_ctx_t*)(demo_ctx->aiq_ctx);
-
-    /*TODO: when rkaiq_3A_server & rkisp_demo run in two different shell, rk_aiq_sys_ctx_t would be null?*/
-    if (ctx == NULL) {
-        printf("ERROR : rk_aiq_sys_ctx_t is null.\n");
-        _if_quit = true;
-        return;
-    }
-
-    int key = getchar();
-    printf("press key=[%c]\n", key);
-
-    opMode_t mode;
-    paRange_t range;
-    expPwrLineFreq_t freq;
-    rk_aiq_wb_scene_t scene;
-    rk_aiq_wb_gain_t gain;
-    rk_aiq_wb_cct_t ct;
-    antiFlickerMode_t flicker;
-    switch (key)
-    {
-    case '0':
-        rk_aiq_uapi_setExpMode(ctx, OP_MANUAL);
-        printf("set exp manual\n");
-        break;
-    case '.':
-        rk_aiq_uapi_setExpMode(ctx, OP_AUTO);
-        printf("set exp auto\n");
-        break;
-    case '1':
-        rk_aiq_uapi_getExpMode(ctx, &mode);
-        printf("exp mode=%d\n", mode);
-        break;
-    case '2':
-        range.min = 5.0f;
-        range.max = 8.0f;
-        rk_aiq_uapi_setExpGainRange(ctx, &range);
-        printf("set gain range\n");
-        break;
-    case '3':
-        rk_aiq_uapi_getExpGainRange(ctx, &range);
-        printf("get gain range[%f,%f]\n", range.min, range.max);
-        break;
-    case '4':
-        range.min = 10.0f;
-        range.max = 30.0f;
-        rk_aiq_uapi_setExpTimeRange(ctx, &range);
-        printf("set time range\n");
-        break;
-    case '5':
-        rk_aiq_uapi_getExpTimeRange(ctx, &range);
-        printf("get time range[%f,%f]\n", range.min, range.max);
-        break;
-    case '6':
-        rk_aiq_uapi_setExpPwrLineFreqMode(ctx, EXP_PWR_LINE_FREQ_50HZ);
-        printf("setExpPwrLineFreqMode 50hz\n");
-        break;
-    case ',':
-        rk_aiq_uapi_setExpPwrLineFreqMode(ctx, EXP_PWR_LINE_FREQ_60HZ);
-        printf("setExpPwrLineFreqMode 60hz\n");
-        break;
-    case '7':
-        rk_aiq_uapi_getExpPwrLineFreqMode(ctx, &freq);
-        printf("getExpPwrLineFreqMode=%d\n", freq);
-        break;
-    case '8':
-        rk_aiq_uapi_setWBMode(ctx, OP_MANUAL);
-        printf("setWBMode manual\n");
-        break;
-    case '/':
-        rk_aiq_uapi_setWBMode(ctx, OP_AUTO);
-        printf("setWBMode auto\n");
-        break;
-    case '9':
-        rk_aiq_uapi_getWBMode(ctx, &mode);
-        printf("getWBMode=%d\n", mode);
-        break;
-    case 'a':
-        rk_aiq_uapi_lockAWB(ctx);
-        printf("lockAWB\n");
-        break;
-    case 'b':
-        rk_aiq_uapi_unlockAWB(ctx);
-        printf("unlockAWB\n");
-        break;
-    case 'c':
-        rk_aiq_uapi_setMWBScene(ctx, RK_AIQ_WBCT_TWILIGHT);
-        printf("setMWBScene\n");
-        break;
-    case 'd':
-        rk_aiq_uapi_getMWBScene(ctx, &scene);
-        printf("getMWBScene=%d\n", scene);
-        break;
-    case 'e':
-        gain.rgain = 0.5f;
-        gain.grgain = 0.5f;
-        gain.gbgain = 0.5f;
-        gain.bgain = 0.5f;
-        rk_aiq_uapi_setMWBGain(ctx, &gain);
-        printf("setMWBGain\n");
-        break;
-    case 'f':
-        rk_aiq_uapi_getMWBGain(ctx, &gain);
-        printf("getMWBGain=[%f %f %f %f]\n", gain.rgain, gain.grgain, gain.gbgain, gain.bgain);
-        break;
-    case 'g':
-        break;
-    case 'h':
-        break;
-    case 'i':
-        rk_aiq_uapi_setAntiFlickerMode(ctx, ANTIFLICKER_NORMAL_MODE);
-        printf("setAntiFlickerMode normal\n");
-        break;
-    case 'j':
-        rk_aiq_uapi_setAntiFlickerMode(ctx, ANTIFLICKER_AUTO_MODE);
-        printf("setAntiFlickerMode auto\n");
-        break;
-    case 'k':
-        rk_aiq_uapi_getAntiFlickerMode(ctx, &flicker);
-        printf("getAntiFlickerMode=%d\n", flicker);
-        break;
-    case 'l':
-        rk_aiq_uapi_setSaturation(ctx, 50);
-        printf("setSaturation\n");
-        break;
-    case 'm':
-        unsigned int level1;
-        rk_aiq_uapi_getSaturation(ctx, &level1);
-        printf("getSaturation=%d\n", level1);
-        break;
-    case 'n':
-        rk_aiq_uapi_setCrSuppsn(ctx, 50);
-        printf("setCrSuppsn\n");
-        break;
-    case 'o':
-        unsigned int level2;
-        rk_aiq_uapi_getCrSuppsn(ctx, &level2);
-        printf("getCrSuppsn=%d\n", level2);
-        break;
-    case 'p':
-        //rk_aiq_uapi_setHDRMode(ctx, OP_AUTO);
-        printf("setHDRMode\n");
-        break;
-    case 'q':
-        //rk_aiq_uapi_setHDRMode(ctx, OP_MANUAL);
-        printf("setHDRMode\n");
-        break;
-    case 'r':
-        //rk_aiq_uapi_getHDRMode(ctx, &mode);
-        printf("getHDRMode=%d\n", mode);
-        break;
-    case 's': {
-        unsigned int set_anr_strength = 80;
-        unsigned int get_anr_strength = 0;
-        rk_aiq_uapi_setANRStrth(ctx, set_anr_strength);
-        printf("setANRStrth %u \n", set_anr_strength);
-        sleep(1);
-        rk_aiq_uapi_getANRStrth(ctx, &get_anr_strength);
-        printf("getANRStrth %u \n", get_anr_strength);
-        break;
-    }
-    case 't': {
-        unsigned int set_strength = 80;
-        unsigned int get_space_strength = 0;
-        unsigned int get_mfnr_strength = 0;
-        bool state;
-        rk_aiq_uapi_setMSpaNRStrth(ctx, true, set_strength);
-        rk_aiq_uapi_setMTNRStrth(ctx, true, set_strength);
-        printf("setMSpaNRStrth and setMTNRStrth :%u \n", set_strength);
-        rk_aiq_uapi_getMSpaNRStrth(ctx, &state, &get_space_strength);
-        rk_aiq_uapi_getMTNRStrth(ctx, &state, &get_mfnr_strength);
-        printf("setMSpaNRStrth and setMTNRStrth :%u %u\n", get_space_strength, get_mfnr_strength);
-        break;
-    }
-    case 'u':
-        //rk_aiq_uapi_setDhzMode(ctx, OP_MANUAL);
-        //printf("setDhzMode\n");
-        break;
-    case 'v':
-        //rk_aiq_uapi_getDhzMode(ctx, &mode);
-        // printf("getDhzMode=%d\n", mode);
-        break;
-    case 'w':
-    {
-        bool stat = false;
-        //unsigned int level4 = 0;
-        //rk_aiq_uapi_getMHDRStrth(ctx, &stat, &level4);
-        //printf("getMHDRStrth: status:%d, level=%d\n", stat, level4);
-    }
-    break;
-    case 'x':
-        //rk_aiq_uapi_setMHDRStrth(ctx, true, 8);
-        //printf("setMHDRStrth true\n");
-        break;
-    case 'y':
-    {
-        bool mod_en;
-        rk_aiq_uapi2_sysctl_getModuleCtl(ctx, RK_MODULE_TNR, &mod_en);
-        printf("getModuleCtl=%d\n", mod_en);
-        if (mod_en) {
-            rk_aiq_uapi2_sysctl_setModuleCtl(ctx, RK_MODULE_TNR, false);
-        } else {
-            rk_aiq_uapi2_sysctl_setModuleCtl(ctx, RK_MODULE_TNR, true);
-        }
-    }
-    break;
-    case 'z':
-        rk_aiq_uapi_setFocusMode(ctx, OP_AUTO);
-        printf("setFocusMode OP_AUTO\n");
-        break;
-    case 'A':
-        rk_aiq_uapi_setFocusMode(ctx, OP_SEMI_AUTO);
-        printf("setFocusMode OP_SEMI_AUTO\n");
-        break;
-    case 'B':
-        rk_aiq_uapi_setFocusMode(ctx, OP_MANUAL);
-        printf("setFocusMode OP_MANUAL\n");
-        break;
-    case 'C':
-        rk_aiq_uapi_manualTrigerFocus(ctx);
-        printf("manualTrigerFocus\n");
-        break;
-    case 'D': {
-        rk_aiq_af_zoomrange range;
-        int code;
-
-        rk_aiq_uapi_getZoomRange(ctx, &range);
-        printf("zoom.min_pos %d, zoom.max_pos %d\n", range.min_pos, range.max_pos);
-
-        rk_aiq_uapi_getOpZoomPosition(ctx, &code);
-        printf("getOpZoomPosition code %d\n", code);
-
-        code += 20;
-        if (code > range.max_pos)
-            code = range.max_pos;
-        rk_aiq_uapi_setOpZoomPosition(ctx, code);
-        rk_aiq_uapi_endOpZoomChange(ctx);
-        printf("setOpZoomPosition %d\n", code);
-    }
-    break;
-    case 'E': {
-        rk_aiq_af_zoomrange range;
-        int code;
-
-        rk_aiq_uapi_getZoomRange(ctx, &range);
-        printf("zoom.min_pos %d, zoom.max_pos %d\n", range.min_pos, range.max_pos);
-
-        rk_aiq_uapi_getOpZoomPosition(ctx, &code);
-        printf("getOpZoomPosition code %d\n", code);
-
-        code -= 20;
-        if (code < range.min_pos)
-            code = range.min_pos;
-        rk_aiq_uapi_setOpZoomPosition(ctx, code);
-        rk_aiq_uapi_endOpZoomChange(ctx);
-        printf("setOpZoomPosition %d\n", code);
-    }
-    break;
-    case 'F': {
-        rk_aiq_af_focusrange range;
-        short code;
-
-        rk_aiq_uapi_getFocusRange(ctx, &range);
-        printf("focus.min_pos %d, focus.max_pos %d\n", range.min_pos, range.max_pos);
-
-        rk_aiq_uapi_getFixedModeCode(ctx, &code);
-
-        code++;
-        if (code > range.max_pos)
-            code = range.max_pos;
-        rk_aiq_uapi_setFixedModeCode(ctx, code);
-        printf("setFixedModeCode %d\n", code);
-    }
-    break;
-    case 'G': {
-        rk_aiq_af_focusrange range;
-        short code;
-
-        rk_aiq_uapi_getFocusRange(ctx, &range);
-        printf("focus.min_pos %d, focus.max_pos %d\n", range.min_pos, range.max_pos);
-
-        rk_aiq_uapi_getFixedModeCode(ctx, &code);
-
-        code--;
-        if (code < range.min_pos)
-            code = range.min_pos;
-        rk_aiq_uapi_setFixedModeCode(ctx, code);
-        printf("setFixedModeCode %d\n", code);
-    }
-    break;
-    case 'H': {
-        rk_aiq_af_attrib_t attr;
-        uint16_t gamma_y[RKAIQ_RAWAF_GAMMA_NUM] =
-        {0, 45, 108, 179, 245, 344, 409, 459, 500, 567, 622, 676, 759, 833, 896, 962, 1023};
-
-        rk_aiq_user_api_af_GetAttrib(ctx, &attr);
-        attr.manual_meascfg.contrast_af_en = 1;
-        attr.manual_meascfg.rawaf_sel = 0; // normal = 0; hdr = 1
-
-        attr.manual_meascfg.window_num = 2;
-        attr.manual_meascfg.wina_h_offs = 2;
-        attr.manual_meascfg.wina_v_offs = 2;
-        attr.manual_meascfg.wina_h_size = 2580;
-        attr.manual_meascfg.wina_v_size = 1935;
-
-        attr.manual_meascfg.winb_h_offs = 500;
-        attr.manual_meascfg.winb_v_offs = 600;
-        attr.manual_meascfg.winb_h_size = 300;
-        attr.manual_meascfg.winb_v_size = 300;
-
-        attr.manual_meascfg.gamma_flt_en = 1;
-        memcpy(attr.manual_meascfg.gamma_y, gamma_y, RKAIQ_RAWAF_GAMMA_NUM * sizeof(uint16_t));
-
-        attr.manual_meascfg.gaus_flt_en = 1;
-        attr.manual_meascfg.gaus_h0 = 0x20;
-        attr.manual_meascfg.gaus_h1 = 0x10;
-        attr.manual_meascfg.gaus_h2 = 0x08;
-
-        attr.manual_meascfg.afm_thres = 4;
-
-        attr.manual_meascfg.lum_var_shift[0] = 0;
-        attr.manual_meascfg.afm_var_shift[0] = 0;
-        attr.manual_meascfg.lum_var_shift[1] = 4;
-        attr.manual_meascfg.afm_var_shift[1] = 4;
-
-        attr.manual_meascfg.sp_meas.enable = true;
-        attr.manual_meascfg.sp_meas.ldg_xl = 10;
-        attr.manual_meascfg.sp_meas.ldg_yl = 28;
-        attr.manual_meascfg.sp_meas.ldg_kl = (255 - 28) * 256 / 45;
-        attr.manual_meascfg.sp_meas.ldg_xh = 118;
-        attr.manual_meascfg.sp_meas.ldg_yh = 8;
-        attr.manual_meascfg.sp_meas.ldg_kh = (255 - 8) * 256 / 15;
-        attr.manual_meascfg.sp_meas.highlight_th = 245;
-        attr.manual_meascfg.sp_meas.highlight2_th = 200;
-        rk_aiq_user_api_af_SetAttrib(ctx, &attr);
-    }
-    break;
-    case 'I':
-        if (CHECK_ISP_HW_V20()) {
-            rk_aiq_nr_IQPara_t stNRIQPara;
-            rk_aiq_nr_IQPara_t stGetNRIQPara;
-            stNRIQPara.module_bits = (1 << ANR_MODULE_BAYERNR) | (1 << ANR_MODULE_MFNR) | (1 << ANR_MODULE_UVNR) | (1 << ANR_MODULE_YNR);
-            stGetNRIQPara.module_bits = (1 << ANR_MODULE_BAYERNR) | (1 << ANR_MODULE_MFNR) | (1 << ANR_MODULE_UVNR) | (1 << ANR_MODULE_YNR);
-            rk_aiq_user_api_anr_GetIQPara(ctx, &stNRIQPara);
-            for(int m = 0; m < 3; m++) {
-                for(int k = 0; k < 2; k++) {
-                    for(int i = 0; i < CALIBDB_NR_SHARP_MAX_ISO_LEVEL; i++ ) {
-                        //bayernr
-                        stNRIQPara.stBayernrPara.mode_cell[m].setting[k].filtPara[i] = 0.1;
-                        stNRIQPara.stBayernrPara.mode_cell[m].setting[k].lamda = 500;
-                        stNRIQPara.stBayernrPara.mode_cell[m].setting[k].fixW[0][i] = 0.1;
-                        stNRIQPara.stBayernrPara.mode_cell[m].setting[k].fixW[1][i] = 0.1;
-                        stNRIQPara.stBayernrPara.mode_cell[m].setting[k].fixW[2][i] = 0.1;
-                        stNRIQPara.stBayernrPara.mode_cell[m].setting[k].fixW[3][i] = 0.1;
-
-                        //mfnr
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].weight_limit_y[0] = 2;
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].weight_limit_y[1] = 2;
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].weight_limit_y[2] = 2;
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].weight_limit_y[3] = 2;
-
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].weight_limit_uv[0] = 2;
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].weight_limit_uv[1] = 2;
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].weight_limit_uv[2] = 2;
-
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_lo_bfscale[0] = 0.4;
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_lo_bfscale[1] = 0.6;
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_lo_bfscale[2] = 0.8;
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_lo_bfscale[3] = 1.0;
-
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_hi_bfscale[0] = 0.4;
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_hi_bfscale[1] = 0.6;
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_hi_bfscale[2] = 0.8;
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_hi_bfscale[3] = 1.0;
-
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].uv_lo_bfscale[0] = 0.1;
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].uv_lo_bfscale[1] = 0.2;
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].uv_lo_bfscale[2] = 0.3;
-
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].uv_hi_bfscale[0] = 0.1;
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].uv_hi_bfscale[1] = 0.2;
-                        stNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].uv_hi_bfscale[2] = 0.3;
-
-                        //ynr
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].lo_bfScale[0] = 0.4;
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].lo_bfScale[1] = 0.6;
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].lo_bfScale[2] = 0.8;
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].lo_bfScale[3] = 1.0;
-
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_bfScale[0] = 0.4;
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_bfScale[1] = 0.6;
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_bfScale[2] = 0.8;
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_bfScale[3] = 1.0;
-
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_denoiseStrength = 1.0;
-
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_denoiseWeight[0] = 1.0;
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_denoiseWeight[1] = 1.0;
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_denoiseWeight[2] = 1.0;
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_denoiseWeight[3] = 1.0;
-
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].denoise_weight[0] = 1.0;
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].denoise_weight[1] = 1.0;
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].denoise_weight[2] = 1.0;
-                        stNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].denoise_weight[3] = 1.0;
-
-                        //uvnr
-                        stNRIQPara.stUvnrPara.mode_cell[m].setting[k].step0_uvgrad_ratio[i] = 100;
-                        stNRIQPara.stUvnrPara.mode_cell[m].setting[k].step1_median_ratio[i] = 0.5;
-                        stNRIQPara.stUvnrPara.mode_cell[m].setting[k].step2_median_ratio[i] = 0.5;
-                        stNRIQPara.stUvnrPara.mode_cell[m].setting[k].step1_bf_sigmaR[i] = 20;
-                        stNRIQPara.stUvnrPara.mode_cell[m].setting[k].step2_bf_sigmaR[i] = 16;
-                        stNRIQPara.stUvnrPara.mode_cell[m].setting[k].step3_bf_sigmaR[i] = 8;
-
-                    }
-                }
-            }
-
-            rk_aiq_user_api_anr_SetIQPara(ctx, &stNRIQPara);
-            sleep(5);
-            //printf all the para
-            rk_aiq_user_api_anr_GetIQPara(ctx, &stGetNRIQPara);
-
-            for(int m = 0; m < 1; m++) {
-                for(int k = 0; k < 1; k++) {
-                    for(int i = 0; i < CALIBDB_NR_SHARP_MAX_ISO_LEVEL; i++ ) {
-                        printf("\n\n!!!!!!!!!!set:%d cell:%d !!!!!!!!!!\n", k, i);
-                        printf("oyyf222 bayernr: fiter:%f lamda:%f fixw:%f %f %f %f\n",
-                               stGetNRIQPara.stBayernrPara.mode_cell[m].setting[k].filtPara[i],
-                               stGetNRIQPara.stBayernrPara.mode_cell[m].setting[k].lamda,
-                               stGetNRIQPara.stBayernrPara.mode_cell[m].setting[k].fixW[0][i],
-                               stGetNRIQPara.stBayernrPara.mode_cell[m].setting[k].fixW[1][i],
-                               stGetNRIQPara.stBayernrPara.mode_cell[m].setting[k].fixW[2][i],
-                               stGetNRIQPara.stBayernrPara.mode_cell[m].setting[k].fixW[3][i]);
-
-                        printf("oyyf222 mfnr: limiy:%f %f %f %f uv: %f %f %f, y_lo:%f %f %f %f y_hi:%f %f %f %f uv_lo:%f %f %f uv_hi:%f %f %f\n",
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].weight_limit_y[0],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].weight_limit_y[1],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].weight_limit_y[2],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].weight_limit_y[3],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].weight_limit_uv[0],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].weight_limit_uv[1],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].weight_limit_uv[2],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_lo_bfscale[0],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_lo_bfscale[1],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_lo_bfscale[2],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_lo_bfscale[3],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_hi_bfscale[0],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_hi_bfscale[1],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_hi_bfscale[2],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].y_hi_bfscale[3],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].uv_lo_bfscale[0],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].uv_lo_bfscale[1],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].uv_lo_bfscale[2],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].uv_hi_bfscale[0],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].uv_hi_bfscale[1],
-                               stGetNRIQPara.stMfnrPara.mode_cell[m].setting[k].mfnr_iso[i].uv_hi_bfscale[2]);
-
-                        printf("oyyf222 ynr: lo_bf:%f %f %f %f  lo_do:%f %f %f %f  hi_bf:%f %f %f %f stre:%f hi_do:%f %f %f %f\n",
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].lo_bfScale[0],
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].lo_bfScale[1],
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].lo_bfScale[2],
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].lo_bfScale[3],
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].denoise_weight[0],
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].denoise_weight[1],
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].denoise_weight[2],
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].denoise_weight[3],
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_bfScale[0],
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_bfScale[1],
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_bfScale[2],
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_bfScale[3],
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_denoiseStrength,
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_denoiseWeight[0],
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_denoiseWeight[1],
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_denoiseWeight[2],
-                               stGetNRIQPara.stYnrPara.mode_cell[m].setting[k].ynr_iso[i].hi_denoiseWeight[3]
-                              );
-
-                        printf("oyyf222 uvnr: uv:%f  med:%f %f sigmaR:%f %f %f\n",
-                               stGetNRIQPara.stUvnrPara.mode_cell[m].setting[k].step0_uvgrad_ratio[i],
-                               stGetNRIQPara.stUvnrPara.mode_cell[m].setting[k].step1_median_ratio[i],
-                               stGetNRIQPara.stUvnrPara.mode_cell[m].setting[k].step2_median_ratio[i],
-                               stGetNRIQPara.stUvnrPara.mode_cell[m].setting[k].step1_bf_sigmaR[i],
-                               stGetNRIQPara.stUvnrPara.mode_cell[m].setting[k].step2_bf_sigmaR[i],
-                               stGetNRIQPara.stUvnrPara.mode_cell[m].setting[k].step3_bf_sigmaR[i]);
-
-                        printf("!!!!!!!!!!set:%d cell:%d  end !!!!!!!!!!\n\n", k, i);
-                    }
-                }
-            }
-        }
-        break;
-    case 'J':
-        if (CHECK_ISP_HW_V20()) {
-            rk_aiq_sharp_IQpara_t stSharpIQpara;
-            rk_aiq_sharp_IQpara_t stGetSharpIQpara;
-            stSharpIQpara.module_bits = (1 << ASHARP_MODULE_SHARP) | (1 << ASHARP_MODULE_EDGEFILTER) ;
-            rk_aiq_user_api_asharp_GetIQPara(ctx, &stSharpIQpara);
-            for(int m = 0; m < 3; m++) {
-                for(int k = 0; k < 2; k++) {
-                    for(int i = 0; i < CALIBDB_NR_SHARP_MAX_ISO_LEVEL; i++ ) {
-                        stSharpIQpara.stSharpPara.mode_cell[m].setting[k].sharp_iso[i].hratio = 1.9;
-                        stSharpIQpara.stSharpPara.mode_cell[m].setting[k].sharp_iso[i].lratio = 0.4;
-                        stSharpIQpara.stSharpPara.mode_cell[m].setting[k].sharp_iso[i].mf_sharp_ratio = 5.0;
-                        stSharpIQpara.stSharpPara.mode_cell[m].setting[k].sharp_iso[i].hf_sharp_ratio = 6.0;
-
-                        stSharpIQpara.stEdgeFltPara.mode_cell[m].setting[k].edgeFilter_iso[i].edge_thed = 33.0;
-                        stSharpIQpara.stEdgeFltPara.mode_cell[m].setting[k].edgeFilter_iso[i].local_alpha = 0.5;
-                    }
-                }
-            }
-            rk_aiq_user_api_asharp_SetIQPara(ctx, &stSharpIQpara);
-            sleep(5);
-            rk_aiq_user_api_asharp_GetIQPara(ctx, &stGetSharpIQpara);
-            for(int m = 0; m < 1; m++) {
-                for(int k = 0; k < 1; k++) {
-                    for(int i = 0; i < CALIBDB_NR_SHARP_MAX_ISO_LEVEL; i++ ) {
-                        printf("\n\n!!!!!!!!!!set:%d cell:%d !!!!!!!!!!\n", k, i);
-                        printf("oyyf222 sharp:%f %f ratio:%f %f\n",
-                               stGetSharpIQpara.stSharpPara.mode_cell[m].setting[k].sharp_iso[i].lratio,
-                               stGetSharpIQpara.stSharpPara.mode_cell[m].setting[k].sharp_iso[i].hratio,
-                               stGetSharpIQpara.stSharpPara.mode_cell[m].setting[k].sharp_iso[i].mf_sharp_ratio,
-                               stGetSharpIQpara.stSharpPara.mode_cell[m].setting[k].sharp_iso[i].hf_sharp_ratio);
-
-                        printf("oyyf222 edgefilter:%f %f\n",
-                               stGetSharpIQpara.stEdgeFltPara.mode_cell[m].setting[k].edgeFilter_iso[i].edge_thed,
-                               stGetSharpIQpara.stEdgeFltPara.mode_cell[m].setting[k].edgeFilter_iso[i].local_alpha);
-
-                        printf("!!!!!!!!!!set:%d cell:%d  end !!!!!!!!!!\n", k, i);
-                    }
-                }
-            }
-        }
-        break;
-    case 'K':
-        printf("test mirro, flip\n");
-        bool mirror, flip;
-        rk_aiq_uapi_getMirrorFlip(ctx, &mirror, &flip);
-        printf("oringinal mir %d, flip %d \n", mirror, flip);
-        mirror = true;
-        flip = true;
-        printf("set mir %d, flip %d \n", mirror, flip);
-        rk_aiq_uapi_setMirroFlip(ctx, true, true, 3);
-        rk_aiq_uapi_getMirrorFlip(ctx, &mirror, &flip);
-        printf("after set mir %d, flip %d \n", mirror, flip);
-        break;
-    case 'L':
-        printf("test fec correct level100\n");
-        rk_aiq_uapi_setFecCorrectLevel(ctx, 100);
-        break;
-    case 'M':
-        printf("test fec correct level255\n");
-        rk_aiq_uapi_setFecCorrectLevel(ctx, 255);
-        break;
-    case 'N':
-    {
-        rk_aiq_dpcc_attrib_V20_t attr;
-        rk_aiq_user_api2_adpcc_GetAttrib(ctx, &attr);
-        rk_aiq_user_api2_adpcc_SetAttrib(ctx, &attr);
-        adebayer_attrib_t attr2;
-        rk_aiq_user_api2_adebayer_SetAttrib(ctx, attr2);
-    }
-    break;
-    case 'O':
-        printf("test not bypass fec\n");
-        rk_aiq_uapi_setFecBypass(ctx, false);
-        break;
-    case 'P':
-    {
-        int work_mode = demo_ctx->hdrmode;
-        rk_aiq_working_mode_t new_mode;
-        if (work_mode == RK_AIQ_WORKING_MODE_NORMAL)
-            new_mode = RK_AIQ_WORKING_MODE_ISP_HDR3;
-        else
-            new_mode = RK_AIQ_WORKING_MODE_NORMAL;
-        printf("switch work mode from %d to %d\n", work_mode, new_mode);
-        *const_cast<int*>(&demo_ctx->hdrmode) = work_mode = new_mode;
-        rk_aiq_uapi_sysctl_swWorkingModeDyn(ctx, new_mode);
-    }
-    break;
-    case 'Q':
-    {
-        rk_aiq_rotation_t rot = RK_AIQ_ROTATION_90;
-        rk_aiq_mems_sensor_intf_t intf = {0};
-        const char* main_scene = "good";
-        const char* sub_scene = "bad";
-        rk_aiq_uapi2_sysctl_setSharpFbcRotation(ctx, rot);
-        rk_aiq_uapi2_sysctl_setMulCamConc(ctx, true);
-        rk_aiq_uapi2_sysctl_regMemsSensorIntf(ctx, &intf);
-        rk_aiq_uapi2_sysctl_switch_scene(ctx, main_scene, sub_scene);
-    }
-    break;
-    case 'R':
-    {
-        rk_aiq_cpsl_info_t cpsl_info;
-        rk_aiq_cpsl_cap_t cpsl_cap;
-        rk_aiq_uapi2_sysctl_getCpsLtInfo(ctx, &cpsl_info);
-        rk_aiq_uapi2_sysctl_queryCpsLtCap(ctx, &cpsl_cap);
-        printf("sensitivity: %f, cap sensitivity: %f:%f:%f\n", cpsl_info.sensitivity,
-               cpsl_cap.sensitivity.min, cpsl_cap.sensitivity.step, cpsl_cap.sensitivity.max);
-        rk_aiq_cpsl_cfg_t cpsl_cfg;
-        rk_aiq_uapi2_sysctl_setCpsLtCfg(ctx, &cpsl_cfg);
-    }
-    break;
-    case 'S':
-        printf("test ldch correct level100\n");
-        rk_aiq_uapi_setLdchCorrectLevel(ctx, 100);
-        break;
-    case 'T':
-    {
-        rk_aiq_rect_t info;
-        rk_aiq_uapi2_sysctl_getCrop(ctx, &info);
-        printf("left:%d, top:%d, width:%d, height:%d\n", info.left, info.top, info.width, info.height);
-        info.left += 64;
-        info.top += 64;
-        info.width = 640;
-        info.height = 480;
-        //rk_aiq_uapi2_sysctl_setCrop(ctx, info);
-    }
-    break;
-    case 'U':
-    {
-        char output_dir[64] = {0};
-        printf("test to capture raw sync\n");
-        rk_aiq_uapi_debug_captureRawSync(ctx, CAPTURE_RAW_SYNC, 5, "/tmp", output_dir);
-        printf("Raw's storage directory is (%s)\n", output_dir);
-    }
-    break;
-    case 'V':
-    {
-        test_update_iqfile(demo_ctx);
-    }
-    break;
-    case 'W':
-    {
-        rk_aiq_ver_info_t vers;
-        rk_aiq_uapi2_get_version_info(&vers);
-        printf("aiq ver %s, parser ver %s, magic code %d, awb ver %s\n"
-               "ae ver %s, af ver %s, ahdr ver %s\n", vers.aiq_ver,
-               vers.iq_parser_ver, vers.iq_parser_magic_code,
-               vers.awb_algo_ver, vers.ae_algo_ver,
-               vers.af_algo_ver, vers.ahdr_algo_ver);
-    }
-    break;
-    case 'X':
-    {
-        for (int type = RK_AIQ_ALGO_TYPE_AE; type < RK_AIQ_ALGO_TYPE_MAX; type++)
-        {
-            bool ret = rk_aiq_uapi2_sysctl_getAxlibStatus(ctx, type, 0);
-            printf("%d is %s, \n", type, (ret ? "enabled" : "disabled or unregistered"));
-
-            const RkAiqAlgoContext* algo_ptr = rk_aiq_uapi2_sysctl_getEnabledAxlibCtx(ctx, type);
-            if (algo_ptr) {
-                printf("type: %d ==> algo_ptr: %p\n", type, algo_ptr);
-            }
-            if (ret == false) {
-                bool ret2 = rk_aiq_uapi2_sysctl_enableAxlib(ctx, type, 0, !ret);
-            }
-        }
-    }
-    break;
-    case 'Y':
-    {
-        rk_aiq_lsc_querry_info_t info;
-        rk_aiq_user_api2_alsc_QueryLscInfo(ctx, &info);
-        printf("LSC: enable: %s, \n", (info.lsc_en ? "true" : "false"));
-        printf("r: %d, %d, %d \n", info.r_data_tbl[0], info.r_data_tbl[1], info.r_data_tbl[2]);
-        printf("gr: %d, %d, %d \n", info.gr_data_tbl[0], info.gr_data_tbl[1], info.gr_data_tbl[2]);
-        printf("gb: %d, %d, %d \n", info.gb_data_tbl[0], info.gb_data_tbl[1], info.gb_data_tbl[2]);
-        printf("b: %d, %d, %d \n", info.b_data_tbl[0], info.b_data_tbl[1], info.b_data_tbl[2]);
-    }
-    break;
-    case 'Z':
-    {
-        rk_aiq_static_info_t info;
-        rk_aiq_uapi2_sysctl_enumStaticMetas(0, &info);
-        printf("isp version: %d, sensor name: %s\n", info.isp_hw_ver, info.sensor_info.sensor_name);
-    }
-    case '[':
-        set_ae_onoff(ctx, true);
-        printf("set ae on\n");
-        break;
-    case ']':
-        set_ae_onoff(ctx, false);
-        printf("set ae off\n");
-        break;
-    default:
-        break;
-    }
-}
-#endif
+//void test_update_iqfile(const demo_context_t* demo_ctx)
+//{
+//    char iqfile[IQFILE_PATH_MAX_LEN] = {0};
+//
+//    printf("\nspecial an new iqfile:\n");
+//    strcat(iqfile, demo_ctx->iqpath);
+//    strcat(iqfile, "/");
+//    if (fgets(iqfile + strlen(iqfile), IQFILE_PATH_MAX_LEN, stdin) != NULL) {
+//        char* json = strstr(iqfile, "json");
+//
+//        if (!json) {
+//            printf("[AIQ]input is not an valide json:%s\n", iqfile);
+//            return;
+//        }
+//
+//        /* fgets may add '\n' in the end of input, delete it */
+//        json += strlen("json");
+//        *json = '\0';
+//
+//        printf("[AIQ] appling new iq file:%s\n", iqfile);
+//
+//        rk_aiq_uapi2_sysctl_updateIq(demo_ctx->aiq_ctx, iqfile);
+//    }
+//}
 
 static void errno_exit(demo_context_t *ctx, const char *s)
 {
@@ -1149,12 +405,11 @@ static void process_image(const void *p, int sequence, int size, demo_context_t 
 {
 #ifdef CONFIG_MPI
 	RK_U32 i, s32Ret;
-    //RK_U32 u32DstCount = ((ctx->venc_ctx.enMode == TEST_VI_MODE_BIND_VENC_MULTI) ? 2 : 1);
-	//ctx->venc_ctx.stViFrame.stVFrame.pMbBlk = (MB_BLK)p;
 	
 	void * data = RK_MPI_MB_Handle2VirAddr(ctx->venc_ctx.stViFrame.stVFrame.pMbBlk);
 	memcpy(data, p, RK_MPI_MB_GetLength(ctx->venc_ctx.stViFrame.stVFrame.pMbBlk));
 	RK_MPI_SYS_MmzFlushCache(ctx->venc_ctx.stViFrame.stVFrame.pMbBlk, RK_FALSE);
+	//RK_S32 u32DstCount = ((venc_ctx->enMode == TEST_VI_MODE_BIND_VENC_MULTI) ? 2 : 1);
 	for (i = 0; i < 2; i++) {
 		s32Ret = RK_MPI_VENC_SendFrame(ctx->venc_ctx.stVencCfg[i].s32ChnId, &ctx->venc_ctx.stViFrame, -1);
 		if (s32Ret != RK_SUCCESS) {
@@ -1307,13 +562,6 @@ static int read_frame(demo_context_t *ctx)
         drmDspFrame(ctx->width, ctx->height, dispWidth, dispHeight, buf_fd, buf_addr, DRM_FORMAT_NV12);
 #endif
     }
-
-	/*printf("pMbBlk=%x, width=%d, height=%d, VIRwidth=%d, VIRheight=%d, enField=%d, pformat=%d, vformat=%d, \
-			cmode=%d, dragne=%d, color=%d, pviraddr[0]=%x, pviraddr[1]=%x, timeRef=%d, pts=%d, pdata=%d, frameflag=%d \n", \ 
-			ctx->venc_ctx.stViFrame.stVFrame.pMbBlk, ctx->venc_ctx.stViFrame.stVFrame.u32Width, ctx->venc_ctx.stViFrame.stVFrame.u32Height, ctx->venc_ctx.stViFrame.stVFrame.u32VirWidth, ctx->venc_ctx.stViFrame.stVFrame.u32VirHeight, \
-			ctx->venc_ctx.stViFrame.stVFrame.enField, ctx->venc_ctx.stViFrame.stVFrame.enPixelFormat, ctx->venc_ctx.stViFrame.stVFrame.enVideoFormat, ctx->venc_ctx.stViFrame.stVFrame.enCompressMode, \
-			ctx->venc_ctx.stViFrame.stVFrame.enDynamicRange, ctx->venc_ctx.stViFrame.stVFrame.enColorGamut, ctx->venc_ctx.stViFrame.stVFrame.pVirAddr[0], ctx->venc_ctx.stViFrame.stVFrame.pVirAddr[1], \
-			ctx->venc_ctx.stViFrame.stVFrame.u32TimeRef, ctx->venc_ctx.stViFrame.stVFrame.u64PTS, ctx->venc_ctx.stViFrame.stVFrame.u64PrivateData, ctx->venc_ctx.stViFrame.stVFrame.u32FrameFlag);*/
 
     process_image(buf_addr,  buf.sequence, bytesused, ctx);
 
@@ -1807,10 +1055,6 @@ static void parse_args(int argc, char **argv, demo_context_t *ctx)
             {"height",   required_argument, 0, 'h' },
             {"format",   required_argument, 0, 'f' },
             {"device",   required_argument, 0, 'd' },
-            {"device2",   required_argument, 0, 'i' },
-            {"device3",   required_argument, 0, 'g' },
-            {"device4",   required_argument, 0, 'j' },
-            {"device5",   required_argument, 0, 'y' },
             {"stream-to",   required_argument, 0, 'o' },
             {"stream-count",   required_argument, 0, 'n' },
             {"stream-skip",   required_argument, 0, 'k' },
@@ -1833,7 +1077,8 @@ static void parse_args(int argc, char **argv, demo_context_t *ctx)
         };
 
         //c = getopt_long(argc, argv, "w:h:f:i:d:o:c:ps",
-        c = getopt_long(argc, argv, "w:h:f:i:g:j:y:d:o:c:n:k:a:t:1:2:v::34mpserl",
+        //c = getopt_long(argc, argv, "w:h:f:i:g:j:y:d:o:c:n:k:a:t:1:2:v::34mpserl",
+        c = getopt_long(argc, argv, "w:h:f:d:o:c:n:k:a:t:1:2:v::34mpserl",
                         long_options, &option_index);
         if (c == -1)
             break;
@@ -1853,18 +1098,6 @@ static void parse_args(int argc, char **argv, demo_context_t *ctx)
             break;
         case 'd':
             strcpy(ctx->dev_name, optarg);
-            break;
-        case 'i':
-            strcpy(ctx->dev_name2, optarg);
-            break;
-        case 'g':
-            strcpy(ctx->dev_name3, optarg);
-            break;
-        case 'j':
-            strcpy(ctx->dev_name4, optarg);
-            break;
-        case 'y':
-            strcpy(ctx->dev_name5, optarg);
             break;
         case 'o':
             strcpy(ctx->out_file, optarg);
@@ -1970,17 +1203,11 @@ static void parse_args(int argc, char **argv, demo_context_t *ctx)
         case '?':
         case 'p':
             ERR("Usage: %s to capture rkisp1 frames\n"
-                "         --width,  default 640,             optional, width of image\n"
-                "         --height, default 480,             optional, height of image\n"
+                "         --width,  default 3840,            optional, width of image\n"
+                "         --height, default 2160,            optional, height of image\n"
                 "         --format, default NV12,            optional, fourcc of format\n"
-                "         --count,  default 1000,            optional, how many frames to capture\n"
+                "         --count,  default 500,             optional, how many frames to capture\n"
                 "         --device,                          required, path of video device1\n"
-                "         --device2,                         required, path of video device2\n"
-                "         --device3,                         required, path of video device3\n"
-                "         --device4,                         required, path of video device4\n"
-                "         --stream-to,                       optional, output file path, if <file> is '-', then the data is written to stdout\n"
-                "         --stream-count, default 3          optional, how many frames to write files\n"
-                "         --stream-skip, default 30          optional, how many frames to skip befor writing file\n"
                 "         --vop,                             optional, drm display\n"
                 "                                            vop=2 -> display to DSI, others -> display to HDMI\n"
                 "         --rkaiq,                           optional, auto image quality\n"
@@ -1995,8 +1222,7 @@ static void parse_args(int argc, char **argv, demo_context_t *ctx)
                 "                                            raw_fmt: BG10 -> SBGGR10, GB10 -> SGBRG10 \n"
                 "                                                     BA10 -> SGRBG10, RG10 -> SRGGB10 \n"
                 "                                            rawbuf_type: RAW_ADDR, RAW_FD, RAW_DATA, RAW_FILE \n"
-                "         --stream-poll                      use non-blocking mode and select() to stream.\n"
-                "         --sensor,  default os04a10,        optional, sensor names\n",
+                "         --stream-poll                      use non-blocking mode and select() to stream.\n",
                 argv[0]);
             exit(-1);
 
@@ -2015,11 +1241,9 @@ static void parse_args(int argc, char **argv, demo_context_t *ctx)
 static void deinit(demo_context_t *ctx)
 {
     _if_quit = true;
-    //if (!ctx->camgroup_ctx)
     stop_capturing(ctx);
 
 #ifdef CONFIG_MPI
-	printf("=====deinit mpi!!=====\n");
     RK_MPI_SYS_Exit();
 	if (ctx->venc_ctx.stPool)
 		RK_MPI_MB_DestroyPool(ctx->venc_ctx.stPool);
@@ -2034,26 +1258,12 @@ static void deinit(demo_context_t *ctx)
         if (ctx->dev_using == 1) {
             printf("%s:-------- stop aiq camgroup -------------\n", get_sensor_name(ctx));
             rk_aiq_uapi2_camgroup_stop(ctx->camgroup_ctx);
-#ifdef CUSTOM_GROUP_AE_DEMO_TEST
-            rk_aiq_uapi2_ae_unRegister((const rk_aiq_sys_ctx_t*)(ctx->camgroup_ctx));
-#endif
-#ifdef CUSTOM_GROUP_AWB_DEMO_TEST
-            rk_aiq_uapi2_customAWB_unRegister((const rk_aiq_sys_ctx_t*)(ctx->camgroup_ctx));
-#endif
 
         }
     }
 
     if (ctx->aiq_ctx) {
         printf("%s:-------- deinit aiq -------------\n", get_sensor_name(ctx));
-#ifdef CUSTOM_AE_DEMO_TEST
-        //rk_aiq_AELibunRegCallBack(ctx->aiq_ctx, 0);
-        rk_aiq_uapi2_ae_unRegister(ctx->aiq_ctx);
-#endif
-#ifdef CUSTOM_AWB_DEMO_TEST
-        //rk_aiq_AELibunRegCallBack(ctx->aiq_ctx, 0);
-        rk_aiq_uapi2_customAWB_unRegister(ctx->aiq_ctx);
-#endif
         rk_aiq_uapi2_sysctl_deinit(ctx->aiq_ctx);
         printf("%s:-------- deinit aiq end -------------\n", get_sensor_name(ctx));
     } else if (ctx->camgroup_ctx) {
@@ -2105,58 +1315,6 @@ static void signal_handle(int signo)
     exit(0);
 }
 
-static void* test_thread(void* args) {
-    pthread_detach (pthread_self());
-    disable_terminal_return();
-    printf("begin test imgproc\n");
-    while(!_if_quit) {
-        // test_imgproc((demo_context_t*) args);
-        sample_main(args);
-    }
-    printf("end test imgproc\n");
-    restore_terminal_settings();
-    return 0;
-}
-
-#if 0
-static long long findDigitsByKeyword(std::string & str)
-{
-    std::string searchString = "frame";
-    size_t found = str.find(searchString);
-    if (found != std::string::npos) {
-        std::string numberPart = str.substr(found + searchString.size());
-
-        std::string::size_type sz;
-        return std::stoll(numberPart, &sz);
-    } else {
-        printf("`frame` not found in the string.\n");
-    }
-
-    return 0;
-}
-
-static long long findLastDigits(std::string & str)
-{
-    int32_t lastDigitPos = str.size() - 1;
-    while (lastDigitPos >= 0 && !std::isdigit(str[lastDigitPos])) {
-        --lastDigitPos;
-    }
-
-    if (lastDigitPos >= 0) {
-        int lastNonDigitPos = lastDigitPos - 1;
-        while (lastNonDigitPos >= 0 && std::isdigit(str[lastNonDigitPos])) {
-            --lastNonDigitPos;
-        }
-
-        std::string lastDigits = str.substr(lastNonDigitPos + 1, lastDigitPos - lastNonDigitPos);
-
-        std::string::size_type sz;
-        return std::stoll(lastDigits, &sz);
-    }
-
-    return 0;
-}
-#endif
 
 int compare_versions(const void *a, const void *b) {
     const char *version1 = *(const char **)a;
@@ -2338,20 +1496,6 @@ static void* test_offline_thread(void* args) {
     return 0;
 }
 
-#if 0
-static int set_ae_onoff(const rk_aiq_sys_ctx_t* ctx, bool onoff)
-{
-    XCamReturn ret = XCAM_RETURN_NO_ERROR;
-    Uapi_ExpSwAttr_t expSwAttr;
-
-    ret = rk_aiq_user_api_ae_getExpSwAttr(ctx, &expSwAttr);
-    expSwAttr.enable = onoff;
-    ret = rk_aiq_user_api_ae_setExpSwAttr(ctx, expSwAttr);
-
-    return 0;
-}
-#endif
-
 static int query_ae_state(const rk_aiq_sys_ctx_t* ctx)
 {
     XCamReturn ret = XCAM_RETURN_NO_ERROR;
@@ -2468,51 +1612,6 @@ static void print_af_stats(rk_aiq_isp_stats_t *stats_ref)
     }
 }
 
-static void* stats_thread(void* args) {
-    demo_context_t* ctx =  (demo_context_t*)args;
-    XCamReturn ret;
-    pthread_detach (pthread_self());
-    printf("begin stats thread\n");
-
-    set_af_manual_meascfg(ctx->aiq_ctx);
-    while(!_if_quit) {
-#if (USE_NEWSTRUCT == 0)
-        rk_aiq_isp_stats_t *stats_ref = NULL;
-        ret = rk_aiq_uapi2_sysctl_get3AStatsBlk(ctx->aiq_ctx, &stats_ref, -1);
-        if (ret == XCAM_RETURN_NO_ERROR && stats_ref != NULL) {
-            printf("get one stats frame id %d \n", stats_ref->frame_id);
-            query_ae_state(ctx->aiq_ctx);
-            print_af_stats(stats_ref);
-            rk_aiq_uapi2_sysctl_release3AStatsRef(ctx->aiq_ctx, stats_ref);
-#else
-        rk_aiq_isp_statistics_t stats_ref;
-        stats_ref.bValid_aec_stats = false;
-        stats_ref.bValid_awb_stats = false;
-
-        ret = rk_aiq_uapi2_stats_getIspStats(ctx->aiq_ctx, &stats_ref, -1);
-        if (ret == XCAM_RETURN_NO_ERROR) {
-            // do nothing
-            printf("stats fid:%d, valid:%d,%d\n", stats_ref.frame_id,
-                  stats_ref.bValid_aec_stats,
-                  stats_ref.bValid_awb_stats);
-            query_ae_state(ctx->aiq_ctx);
-#endif
-        } else {
-            if (ret == XCAM_RETURN_NO_ERROR) {
-                printf("aiq has stopped !\n");
-                break;
-            } else if (ret == XCAM_RETURN_ERROR_TIMEOUT) {
-                printf("aiq timeout!\n");
-                continue;
-            } else if (ret == XCAM_RETURN_ERROR_FAILED) {
-                printf("aiq failed!\n");
-                break;
-            }
-        }
-    }
-    printf("end stats thread\n");
-    return 0;
-}
 
 void release_buffer(void *addr) {
     // DBG("release buffer called: addr=%p\n", addr);
@@ -2736,28 +1835,6 @@ static void rkisp_routine(demo_context_t *ctx)
                         printf("create camgroup ctx error !\n");
                         exit(1);
                     }
-
-#ifdef CUSTOM_GROUP_AE_DEMO_TEST
-                    rk_aiq_pfnAe_t cbs = {
-                        .pfn_ae_init = custom_ae_init,
-                        .pfn_ae_run = custom_ae_run,
-                        .pfn_ae_ctrl = custom_ae_ctrl,
-                        .pfn_ae_exit = custom_ae_exit,
-                    };
-                    rk_aiq_uapi2_ae_register((const rk_aiq_sys_ctx_t*)(ctx->camgroup_ctx), &cbs);
-                    //rk_aiq_uapi2_customAE_enable((const rk_aiq_sys_ctx_t*)(ctx->camgroup_ctx), true);
-#endif
-#ifdef CUSTOM_GROUP_AWB_DEMO_TEST
-                    rk_aiq_customeAwb_cbs_t awb_cbs = {
-                        .pfn_awb_init = custom_awb_init,
-                        .pfn_awb_run = custom_awb_run,
-                        .pfn_awb_ctrl = custom_awb_ctrl,
-                        .pfn_awb_exit = custom_awb_exit,
-                    };
-                    rk_aiq_uapi2_customAWB_register((const rk_aiq_sys_ctx_t*)(ctx->camgroup_ctx), &awb_cbs);
-                    rk_aiq_uapi2_customAWB_enable((const rk_aiq_sys_ctx_t*)(ctx->camgroup_ctx), true);
-#endif
-
                 }
             }
         } else {
@@ -2766,6 +1843,7 @@ static void rkisp_routine(demo_context_t *ctx)
                 exit(1);
             }
 #ifndef ANDROID
+			printf("===== ANDROID is no define=====\n");
             rk_aiq_uapi2_sysctl_preInit(sns_entity_name, RK_AIQ_WORKING_MODE_NORMAL, "ov5695_TongJu_CHT842-MD.xml");
             ctx->aiq_ctx = rk_aiq_uapi2_sysctl_init(sns_entity_name, "/oem/etc/iqfiles", NULL, NULL);
 #else
@@ -2777,31 +1855,7 @@ static void rkisp_routine(demo_context_t *ctx)
             printf("%s:-------- init mipi tx/rx -------------\n", get_sensor_name(ctx));
             if (ctx->writeFileSync)
                 rk_aiq_uapi2_debug_captureRawYuvSync(ctx->aiq_ctx, CAPTURE_RAW_AND_YUV_SYNC);
-#ifdef CUSTOM_AE_DEMO_TEST
-            //ae_reg.stAeExpFunc.pfn_ae_init = ae_init;
-            //ae_reg.stAeExpFunc.pfn_ae_run = ae_run;
-            //ae_reg.stAeExpFunc.pfn_ae_ctrl = ae_ctrl;
-            //ae_reg.stAeExpFunc.pfn_ae_exit = ae_exit;
-            //rk_aiq_AELibRegCallBack(ctx->aiq_ctx, &ae_reg, 0);
-            rk_aiq_pfnAe_t cbs = {
-                .pfn_ae_init = custom_ae_init,
-                .pfn_ae_run = custom_ae_run,
-                .pfn_ae_ctrl = custom_ae_ctrl,
-                .pfn_ae_exit = custom_ae_exit,
-            };
-            rk_aiq_uapi2_ae_register(ctx->aiq_ctx, &cbs);
-            //rk_aiq_uapi2_ae_enable(ctx->aiq_ctx, true);
-#endif
-#ifdef CUSTOM_AWB_DEMO_TEST
-            rk_aiq_customeAwb_cbs_t awb_cbs = {
-                .pfn_awb_init = custom_awb_init,
-                .pfn_awb_run = custom_awb_run,
-                .pfn_awb_ctrl = custom_awb_ctrl,
-                .pfn_awb_exit = custom_awb_exit,
-            };
-            rk_aiq_uapi2_customAWB_register(ctx->aiq_ctx, &awb_cbs);
-            rk_aiq_uapi2_customAWB_enable(ctx->aiq_ctx, true);
-#endif
+
             if (ctx->isOrp) {
                 rk_aiq_raw_prop_t prop;
                 if (strcmp(ctx->orpRawFmt, "BA81") == 0)
@@ -2851,60 +1905,7 @@ static void rkisp_routine(demo_context_t *ctx)
                 prop.rawbuf_type = ctx->orpRawBufType;
                 rk_aiq_uapi2_sysctl_prepareRkRaw(ctx->aiq_ctx, prop);
             }
-            /*
-             * rk_aiq_uapi_setFecEn(ctx->aiq_ctx, true);
-             * rk_aiq_uapi_setFecCorrectDirection(ctx->aiq_ctx, FEC_CORRECT_DIRECTION_Y);
-             */
-#ifdef TEST_MEMS_SENSOR_INTF
-            rk_aiq_mems_sensor_intf_t g_rkiio_aiq_api;
-            rk_aiq_uapi2_sysctl_regMemsSensorIntf(ctx->aiq_ctx, &g_rkiio_aiq_api);
-#endif
 
-#if 0
-            test_tuning_api(ctx);
-#endif
-
-#ifdef OTP_API_TEST
-            rk_aiq_user_otp_info_t otp_info = {};
-            otp_info.otp_awb.flag = true;
-            otp_info.otp_awb.r_value = 548;
-            otp_info.otp_awb.b_value = 521;
-            otp_info.otp_awb.gr_value = 1021;
-            otp_info.otp_awb.gb_value = -1;
-            otp_info.otp_awb.golden_r_value = 532;
-            otp_info.otp_awb.golden_b_value = 529;
-            otp_info.otp_awb.golden_gr_value = 1020;
-            otp_info.otp_awb.golden_gb_value = -1;
-
-            if (rk_aiq_uapi2_sysctl_setUserOtpInfo(ctx->aiq_ctx, otp_info) != 0) {
-                ERR("Failed to set User Otp\n");
-            } else {
-                ERR("whm set User Otp: flag = %d, value = [%d, %d, %d, %d], golden = [%d, %d, %d, %d]\n",
-                    otp_info.otp_awb.flag, otp_info.otp_awb.r_value, otp_info.otp_awb.b_value,
-                    otp_info.otp_awb.gr_value, otp_info.otp_awb.gb_value,
-                    otp_info.otp_awb.golden_r_value, otp_info.otp_awb.golden_b_value,
-                    otp_info.otp_awb.golden_gr_value, otp_info.otp_awb.golden_gb_value);
-            }
-#endif
-#ifdef COLOR_CONSISTENCY_TEST
-            rk_aiq_uapiV2_awb_Slave2Main_Cfg_t slave2Main;
-            slave2Main.enable = true;
-            slave2Main.camM.wbgain.rgain = 1.6480  ;
-            slave2Main.camM.wbgain.grgain = 1 ;
-            slave2Main.camM.wbgain.gbgain = 1 ;
-            slave2Main.camM.wbgain.bgain = 1.84 ;
-            char filename[] = "/etc/iqfiles/wbgain_convert2.bin";
-            rk_aiq_user_api2_awb_loadConvertLut(&slave2Main.cct_lut_cfg, filename);
-            rk_aiq_user_api2_awb_IqMap2Main(ctx->aiq_ctx, slave2Main); //ctx->aiq_ctx is slave camera
-            rk_aiq_user_api2_awb_freeConvertLut(&slave2Main.cct_lut_cfg);
-
-            rk_aiq_color_info_t aColor_sw_info;//about main camera
-            aColor_sw_info.sensorGain = 5;
-            aColor_sw_info.awbGain[0] = slave2Main.camM.wbgain.rgain / slave2Main.camM.wbgain.grgain;
-            aColor_sw_info.awbGain[1] = slave2Main.camM.wbgain.bgain / slave2Main.camM.wbgain.gbgain;
-            ret = rk_aiq_uapi2_setAcolorSwInfo(ctx->aiq_ctx, aColor_sw_info); //ctx->aiq_ctx is slave camera
-#endif
-            // rk_aiq_uapi2_sysctl_initAiisp(ctx->aiq_ctx, NULL, NULL);
             XCamReturn ret = rk_aiq_uapi2_sysctl_prepare(ctx->aiq_ctx, ctx->width, ctx->height, work_mode);
 
             if (ret != XCAM_RETURN_NO_ERROR)
@@ -3143,6 +2144,7 @@ static RK_U64 GetNowUs() {
 }
 
 static void * VencChnGetFrame(void *arg) {
+    pthread_detach (pthread_self());
     RK_S32 i, s32Ret;
     int loopCnt = 0;
     RK_S32 waitTime = -1;
@@ -3151,7 +2153,7 @@ static void * VencChnGetFrame(void *arg) {
     RK_S32 u32DstCount = ((venc_ctx->enMode == TEST_VI_MODE_BIND_VENC_MULTI) ? 2 : 1);
 	
     while (loopCnt < venc_ctx->loopCountSet) {
-		printf("line:%d  loopCountSet: %u\n", __LINE__, loopCnt);
+		//printf("line:%d  loopCountSet: %u\n", __LINE__, loopCnt);
 		VencCropFrame(venc_ctx);
 
         for (i = 0; i < u32DstCount; i++) {
@@ -3179,7 +2181,6 @@ static void * VencChnGetFrame(void *arg) {
         } 
 		loopCnt++;
     }
-	printf("=====Venc get frame finish!=====\n");
 	return 0;
 }
 
@@ -3196,7 +2197,7 @@ static RK_U32 unit_test_get_size(TEST_VENC_CTX_S *venc_ctx) {
         venc_ctx->u32SrcVirHeight = venc_ctx->height;
     }
 
-	printf("=====venc_ctx u32SrcVirWidth=%d, u32SrcVirHeight=%d =====\n", venc_ctx->u32SrcVirWidth, venc_ctx->u32SrcVirHeight);
+	//printf("=====venc_ctx u32SrcVirWidth=%d, u32SrcVirHeight=%d =====\n", venc_ctx->u32SrcVirWidth, venc_ctx->u32SrcVirHeight);
     stPicBufAttr.u32Width = venc_ctx->u32SrcVirWidth;
     stPicBufAttr.u32Height = venc_ctx->u32SrcVirHeight;
     stPicBufAttr.enPixelFormat = (PIXEL_FORMAT_E)venc_ctx->stChnAttr.enPixelFormat;
@@ -3228,8 +2229,8 @@ static RK_U32 creat_mbBlk(TEST_VENC_CTX_S *venc_ctx)
 		printf("=====venc_ctx stPool create failed!!=====\n");
 		return -1;
 	}
-	else
-		printf("=====in Pool id is %d=====\n ", venc_ctx->stPool);
+	//else
+		//printf("=====in Pool id is %d=====\n ", venc_ctx->stPool);
 
 	venc_ctx->stViFrame.stVFrame.pMbBlk = RK_MPI_MB_GetMB(venc_ctx->stPool, venc_ctx->u32SrcSize, RK_TRUE);
 	if (venc_ctx->stViFrame.stVFrame.pMbBlk == MB_INVALID_HANDLE)
@@ -3246,7 +2247,7 @@ static RK_U32 creat_mbBlk(TEST_VENC_CTX_S *venc_ctx)
 	else
 	{
 		size = RK_MPI_MB_GetSize(venc_ctx->stViFrame.stVFrame.pMbBlk);
-		printf("=====stViFrame get pMbBlk is %x, size is %d=====\n ", venc_ctx->stViFrame.stVFrame.pMbBlk, s32Ret);
+		//printf("=====stViFrame get pMbBlk is %x, size is %d=====\n ", venc_ctx->stViFrame.stVFrame.pMbBlk, s32Ret);
 	}
 	return RK_SUCCESS;
 }
@@ -3256,39 +2257,28 @@ static void init_venc_cts_s(demo_context_t *main_ctx)
 {
 	TEST_VENC_CTX_S* venc_ctx = &main_ctx->venc_ctx;
     memset(venc_ctx, 0, sizeof(TEST_VENC_CTX_S));
-    RK_S32 s32TestCount = 0;
-    RK_S32 s32TestFinishQuit = 1;
-    venc_ctx->stChnAttr.stIspOpt.enCaptureType = VI_V4L2_CAPTURE_TYPE_VIDEO_CAPTURE;
-    venc_ctx->aEntityName = RK_NULL;
-    venc_ctx->stChnAttr.enPixelFormat = RK_FMT_YUV420SP;
-    venc_ctx->bEnRgn = RK_FALSE;
-    venc_ctx->s32RgnCnt = 1;
-    venc_ctx->rgnType = RGN_BUTT;
-    venc_ctx->bRgnOnPipe = RK_FALSE;
-    venc_ctx->bEnSwcac = RK_FALSE;
-    venc_ctx->bGetStream = RK_TRUE;
-    venc_ctx->bSecondThr = RK_FALSE;
-    venc_ctx->modTestCnt = 1;
+    venc_ctx->enCompressMode = COMPRESS_MODE_NONE;
+    venc_ctx->bRefBufShare = RK_FALSE;
+    venc_ctx->u32DeBreath = 0;
     venc_ctx->u32BitRateKb = 10 * 1024;
     venc_ctx->u32BitRateKbMin = 10 * 1024;
     venc_ctx->u32BitRateKbMax = 10 * 1024;
     venc_ctx->u32GopSize = 60;
-    venc_ctx->mosaicBlkSize = MOSAIC_BLK_SIZE_64;
-    venc_ctx->bEnOverlay = RK_FALSE;
-    venc_ctx->s32Snap = 1;
     venc_ctx->maxWidth = 0;
     venc_ctx->maxHeight = 0;
-    venc_ctx->bSaveVlogPath = NULL;
 	venc_ctx->width = 3840;
 	venc_ctx->height = 2160;
-	venc_ctx->stChnAttr.stIspOpt.enMemoryType = VI_V4L2_MEMORY_TYPE_DMABUF;
 	venc_ctx->channelId = 0;
 	venc_ctx->devId = 0;
+	venc_ctx->bSvc = RK_FALSE;
 	venc_ctx->pipeId = venc_ctx->devId;
 	venc_ctx->enMode = TEST_VI_MODE_BIND_VENC_MULTI;
 	venc_ctx->loopCountSet = main_ctx->frame_count;
 	venc_ctx->u32DstCodec = RK_VIDEO_ID_HEVC;
 	venc_ctx->stDebugFile.bCfg = RK_TRUE;
+    venc_ctx->stChnAttr.stIspOpt.enCaptureType = VI_V4L2_CAPTURE_TYPE_VIDEO_CAPTURE;
+    venc_ctx->stChnAttr.enPixelFormat = RK_FMT_YUV420SP;
+	venc_ctx->stChnAttr.stIspOpt.enMemoryType = VI_V4L2_MEMORY_TYPE_DMABUF;
 	venc_ctx->stChnAttr.u32Depth = 1;
 	venc_ctx->stChnAttr.stIspOpt.u32BufCount = 8; 
 	venc_ctx->stChnAttr.stFrameRate.s32SrcFrameRate = 60;
@@ -3395,13 +2385,6 @@ static int init_venc(TEST_VENC_CTX_S* venc_ctx)
             memcpy(&venc_ctx->stDebugFile.aFilePath, "/data/", strlen("/data/"));
         snprintf(venc_ctx->stDebugFile.aFileName, MAX_VI_FILE_PATH_LEN,
                  "test_%d_%d_%d.bin", venc_ctx->devId,venc_ctx->pipeId, venc_ctx->channelId);
-
-		venc_ctx->fpViChn = fopen("/data/vi_chn.yuv", "wb");
-		if (venc_ctx->fpViChn == RK_NULL) {
-			RK_LOGE("can not open /data/vi_chn.yuv\n");
-			return -1;
-		}
-		
     }		
 
     for (i = 0; i < TEST_VENC_MAX; i++) {
@@ -3437,11 +2420,6 @@ static int init_venc(TEST_VENC_CTX_S* venc_ctx)
 
 int main(int argc, char **argv)
 {
-#ifdef _WIN32
-    signal (SIGINT, signal_handle);
-    signal (SIGQUIT, signal_handle);
-    signal (SIGTERM, signal_handle);
-#else
     sigset_t mask;
     sigemptyset(&mask);
     sigaddset(&mask, SIGINT);
@@ -3462,14 +2440,10 @@ int main(int argc, char **argv)
     sigaction (SIGTERM, NULL, &old_action);
     if (old_action.sa_handler != SIG_IGN)
         sigaction (SIGTERM, &new_action, NULL);
-#endif
+
     demo_context_t main_ctx = {
         .out_file = {'\0'},
         .dev_name = {'\0'},
-        .dev_name2 = {'\0'},
-        .dev_name3 = {'\0'},
-        .dev_name4 = {'\0'},
-        .dev_name5 = {'\0'},
         .sns_name = {'\0'},
         .dev_using = 1,
         .width = 3840,
@@ -3479,7 +2453,7 @@ int main(int argc, char **argv)
         .buf_type = V4L2_BUF_TYPE_VIDEO_CAPTURE,
         .buffers = NULL,
         .n_buffers = 0,
-        .frame_count = 300,
+        .frame_count = 500,
         .fp = NULL,
         .aiq_ctx = NULL,
         .camgroup_ctx = NULL,
@@ -3511,10 +2485,6 @@ int main(int argc, char **argv)
         .orpStopped = false,
         .camGroup = false,
     };
-    demo_context_t second_ctx;
-    demo_context_t third_ctx;
-    demo_context_t fourth_ctx;
-    demo_context_t fifth_ctx;
 
 	pthread_mutex_init(&main_ctx.mutex, NULL);
     INIT_LIST_HEAD(&main_ctx.queue);
@@ -3580,57 +2550,6 @@ int main(int argc, char **argv)
     rkisp_routine(&main_ctx);
     g_main_ctx = &main_ctx;
 
-    if(strlen(main_ctx.dev_name2)) {
-        pthread_t sec_tid;
-        second_ctx = main_ctx;
-        second_ctx.dev_using = 2;
-        g_second_ctx = &second_ctx;
-        pthread_create(&sec_tid, NULL, others_thread, &second_ctx);
-    }
-
-    if(strlen(main_ctx.dev_name3)) {
-        pthread_t thr_tid;
-        third_ctx = main_ctx;
-        third_ctx.dev_using = 3;
-        g_third_ctx = &third_ctx;
-        pthread_create(&thr_tid, NULL, others_thread, &third_ctx);
-    }
-
-    if(strlen(main_ctx.dev_name4)) {
-        pthread_t fou_tid;
-        fourth_ctx = main_ctx;
-        fourth_ctx.dev_using = 4;
-        g_fourth_ctx = &fourth_ctx;
-        pthread_create(&fou_tid, NULL, others_thread, &fourth_ctx);
-    }
-
-    if(strlen(main_ctx.dev_name5)) {
-        pthread_t fif_tid;
-        fifth_ctx = main_ctx;
-        fifth_ctx.dev_using = 5;
-        g_fifth_ctx = &fifth_ctx;
-        pthread_create(&fif_tid, NULL, others_thread, &fifth_ctx);
-    }
-
-#ifdef ENABLE_UAPI_TEST
-    pthread_t tid;
-    pthread_create(&tid, NULL, test_thread, &main_ctx);
-#endif
-
-    if (main_ctx.isOrp) {
-        pthread_t tid_offline;
-        pthread_create(&tid_offline, NULL, test_offline_thread, &main_ctx);
-    }
-
-//#define TEST_BLOCKED_STATS_FUNC
-#ifdef TEST_BLOCKED_STATS_FUNC
-    pthread_t stats_tid;
-    pthread_create(&stats_tid, NULL, stats_thread, &main_ctx);
-#endif
-#ifdef CUSTOM_AF_DEMO_TEST
-    custom_af_run(main_ctx.aiq_ctx);
-#endif
-
 #ifdef ISPFEC_API
     g_ispfec_cfg.in_width     = main_ctx.width;
     g_ispfec_cfg.in_height    = main_ctx.height;
@@ -3638,6 +2557,7 @@ int main(int argc, char **argv)
     g_ispfec_cfg.out_height    = main_ctx.height;
     g_ispfec_cfg.in_fourcc = 0;
     g_ispfec_cfg.out_fourcc = 0;
+
 #if 0
     g_ispfec_cfg.mesh_upd_mode = RK_ISPFEC_UPDATE_MESH_FROM_FILE;
     strcpy(g_ispfec_cfg.u.mesh_file_path, "/etc/iqfiles/FEC_mesh_3840_2160_imx415_3.6mm/");
@@ -3646,10 +2566,6 @@ int main(int argc, char **argv)
     strcpy(g_ispfec_cfg.mesh_yint.mesh_file, "meshyi_level0.bin");
     strcpy(g_ispfec_cfg.mesh_yfra.mesh_file, "meshyf_level0.bin");
 #else
-//	"light_center":	[1972.217856, 1131.864192],
-//	"coefficient":	[-2481.91735291465, 0.000445992973132474, -2.5065671345009e-007, 8.400715306e-011]
-//	"light_center":	[1981.802496, 1136.536704],
-//	"coefficient":	[-2492.8550535366, 0.000334449402054659, -1.4856567966568e-007, 5.989285856e-011]
     g_ispfec_cfg.mesh_upd_mode = RK_ISPFEC_UPDATE_MESH_ONLINE;
     g_ispfec_cfg.u.mesh_online.light_center[0] = 1990.17680889431;
     g_ispfec_cfg.u.mesh_online.light_center[1] = 1140.37391560139;

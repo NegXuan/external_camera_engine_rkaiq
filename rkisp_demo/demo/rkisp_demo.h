@@ -102,70 +102,28 @@ typedef struct _rkMpiVICtx {
     RK_S32 channelId;
     RK_S32 vencChId;
     RK_S32 loopCountSet;
-    RK_S32 selectFd;
-    RK_BOOL bFreeze;
-    RK_BOOL bEnRgn;
-    RK_S32 s32RgnCnt;
-    RK_S32 rgnType;
-    RK_BOOL bMirror;
-    RK_BOOL bFlip;
-    RK_BOOL bAttachPool;
     MB_POOL stPool;
-    RK_BOOL bEptz;
-    RK_BOOL bUseExt;
-    RK_BOOL bRgnOnPipe;
-    RK_U32  mosaicBlkSize;
-    RK_BOOL bUserPicEnabled;
-    RK_BOOL bGetConnecInfo;
-    RK_BOOL bGetEdid;
-    RK_BOOL bSetEdid;
-    RK_BOOL bNoUseLibv4l2;
-    RK_BOOL bEnSwcac;
-    RK_BOOL bGetStream;
-    RK_BOOL bSecondThr;
     COMPRESS_MODE_E enCompressMode;
-    VI_DEV_ATTR_S stDevAttr;
-    VI_DEV_BIND_PIPE_S stBindPipe;
     VI_CHN_ATTR_S stChnAttr;
     VI_SAVE_FILE_INFO_S stDebugFile;
     VIDEO_FRAME_INFO_S stViFrame;
-    VI_CHN_STATUS_S stChnStatus;
-    VI_USERPIC_ATTR_S stUsrPic;
     RK_CHAR *pSavePath;
-    RK_S32 modTestCnt;
     RK_BOOL bRefBufShare;
     RK_U32 u32DeBreath;
     RK_U32 u32BitRateKb;
     RK_U32 u32BitRateKbMin;
     RK_U32 u32BitRateKbMax;
-    RK_U32 u32DelayMsGet;
     RK_U32 u32GopSize;
     RK_U32 maxWidth;
     RK_U32 maxHeight;
     RK_U32 u32DstCodec;
     RK_BOOL bSvc;
-    RK_BOOL bCombo;
-    RK_S32  s32Snap;
-    RK_BOOL bEnOverlay;
     TEST_VI_MODE_E enMode;
-    const char *aEntityName;
     VI_CHN_BUF_WRAP_S stChnWrap;
-    // for vi
-    //RGN_CFG_S stViRgn;
-	FILE * fpViChn;
+	RK_U32 u32SrcSize;
     // for venc
     TEST_VENC_CFG stVencCfg[TEST_VENC_MAX];
     VENC_STREAM_S stFrame[TEST_VENC_MAX];
-    //VPSS_CFG_S stVpssCfg;
-    // for vo
-    VO_LAYER s32VoLayer;
-    VO_DEV s32VoDev;
-    // for stream
-    RK_CODEC_ID_E enCodecId;
-    RK_U32 u32Ivs;
-    RK_BOOL bIvsDebug;
-    RK_CHAR *bSaveVlogPath;
-	RK_U32 u32SrcSize;
 } TEST_VENC_CTX_S;
 
 #endif
