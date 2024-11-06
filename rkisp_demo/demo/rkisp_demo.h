@@ -148,6 +148,8 @@ typedef struct _demo_context {
     int                     height;
     int                     format;
     int                     fd;
+    struct v4l2_buffer		buf1;
+    struct v4l2_buffer		buf2;
     enum v4l2_buf_type      buf_type;
     struct buffer           *buffers;
     unsigned int            n_buffers;
@@ -188,7 +190,11 @@ typedef struct _demo_context {
     fakecam_rawbuffer       rawBufs[RAWBUF_MAX_FRAME];
     pthread_mutex_t         mutex;
     struct list_head        queue;
+#ifdef CONFIG_MPI
 	TEST_VENC_CTX_S			venc_ctx;
+    pthread_mutex_t         data_mutex;
+#endif
+    int                     fec_num;
 } demo_context_t;
 
 #ifndef CAM_STATIC_FPS_CALCULATION
