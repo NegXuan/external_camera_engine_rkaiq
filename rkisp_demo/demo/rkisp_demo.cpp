@@ -62,7 +62,7 @@
 #define DEMO_DISPLAY_TO_HDMI       1
 #define DEMO_DISPLAY_TO_DSI        2
 #ifdef ISPFEC_API
-#include "IspFec/rk_ispfec_api.h"
+#include "rk_ispfec_api.h"
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 #include <libdrm/drm_mode.h>
