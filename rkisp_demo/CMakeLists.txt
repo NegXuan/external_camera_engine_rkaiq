@@ -104,7 +104,7 @@ if (ENABLE_SMARTIR_API)
     add_compile_options(-DSAMPLE_SMART_IR)
 endif()
 
-# set(ENABLE_ISPFEC_API true)
+set(ENABLE_ISPFEC_API true)
 if (ENABLE_ISPFEC_API)
 	set(ISPFEC_INSTALLED_DIR ${PROJECT_SOURCE_DIR}/../IspFec/build/${OS}/output/${ARCH}/installed/)
 	set(ISPFEC_INCLUDE_DIR ${ISPFEC_INSTALLED_DIR}/include/)
@@ -119,6 +119,7 @@ include_directories(
     demo/include
     demo/include/rga
     demo/include/libdrm
+    demo/include/libmpi
     demo/drmDsp
     demo/iio/include
     ${RK_AIQ_INCLUDE_DIR}
@@ -128,7 +129,7 @@ include_directories(
     ${RK_AIQ_HEADER_DIR}
     )
 
-set (DIR_SRCS demo/rkisp_demo.c)
+set (DIR_SRCS demo/rkisp_demo.cpp)
 
 if (libdrm_FOUND OR LOCAL_DRM_LIB_FOUND)
     set(DIR_SRCS
@@ -200,14 +201,15 @@ add_definitions(-D_CRT_SECURE_NO_WARNINGS)
 
 if (libdrm_FOUND)
     link_directories("${LIBRARY_OUTPUT_PATH}" "${RK_AIQ_LIB_DIR}" "${IIO_LIB_DIR}"
-        "${PROJECT_SOURCE_DIR}/deps/lib" "${SMARTIR_INSTALLED_LIB_DIR}" "${ISPFEC_LIB_DIR}")
+        "${PROJECT_SOURCE_DIR}/deps/lib" "${SMARTIR_INSTALLED_LIB_DIR}" "${ISPFEC_LIB_DIR}"
+		"${PROJECT_SOURCE_DIR}/demo/libs/arm64")
 else()
     link_directories("${LIBRARY_OUTPUT_PATH}" "${RK_AIQ_LIB_DIR}" "${IIO_LIB_DIR}"
         "${SMARTIR_INSTALLED_LIB_DIR}" "${LOCAL_DRM_LIB_DIR}" "${ISPFEC_LIB_DIR}")
 endif()
 add_executable(rkisp_demo ${DIR_SRCS})
 if (libdrm_FOUND)
-    target_link_libraries(rkisp_demo drm ${RK_AIQ_LIB} ${IIO_LIBS}
+    target_link_libraries(rkisp_demo rockit drm ${RK_AIQ_LIB} ${IIO_LIBS}
         ${SMARTIR_LIB} ${ISPFEC_LIB})
 else()
     target_link_libraries(rkisp_demo ${RK_AIQ_LIB} ${IIO_LIBS} ${SMARTIR_LIB} ${LOCAL_DRM_LIB} ${ISPFEC_LIB})
@@ -237,3 +239,6 @@ else ()
 endif()
 target_link_libraries(rkisp_demo
     m)
+
+install(TARGETS rkisp_demo
+	RUNTIME DESTINATION /usr/bin)
