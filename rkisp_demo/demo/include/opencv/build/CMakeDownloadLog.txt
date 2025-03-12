@@ -1,0 +1,5 @@
+#use_cache "/home/gray/Downloads/opencv-4.10.0/.cache"
+#do_unpack "v0.1.2d.zip" "dbb095a8bf3008e91edbbf45d8d34885" "https://github.com/opencv/ade/archive/v0.1.2d.zip" "/home/gray/Downloads/opencv-4.10.0/build/3rdparty/ade"
+#check_md5 "/home/gray/Downloads/opencv-4.10.0/.cache/ade/dbb095a8bf3008e91edbbf45d8d34885-v0.1.2d.zip"
+#mkdir "/home/gray/Downloads/opencv-4.10.0/build/3rdparty/ade"
+#unpack "/home/gray/Downloads/opencv-4.10.0/build/3rdparty/ade" "/home/gray/Downloads/opencv-4.10.0/.cache/ade/dbb095a8bf3008e91edbbf45d8d34885-v0.1.2d.zip"
