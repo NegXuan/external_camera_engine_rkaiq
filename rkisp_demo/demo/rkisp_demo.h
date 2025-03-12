@@ -67,6 +67,9 @@ extern "C" {
 #include <libmpi/rk_mpi_ivs.h>
 
 
+//For RKNN
+#include "rknn_api.h"
+
 typedef enum rkTestVIMODE_E {
     TEST_VI_MODE_VI_ONLY = 0,
     TEST_VI_MODE_BIND_VENC = 1,
@@ -125,6 +128,9 @@ typedef struct _rkMpiVICtx {
     // for venc
     TEST_VENC_CFG stVencCfg[TEST_VENC_MAX];
     VENC_STREAM_S stFrame[TEST_VENC_MAX];
+	//crop position
+	RK_S32 crop_x;
+	RK_S32 crop_y;
 } TEST_VENC_CTX_S;
 
 #endif
@@ -204,6 +210,17 @@ typedef struct _demo_context {
     pthread_mutex_t         data_mutex;
 #endif
     int                     fec_num;
+
+//For RKNN parameters
+	rknn_context			rknn_ctx;
+	rknn_input_output_num	io_num;
+	int						channel;
+	int						rknn_width;
+	int						rknn_height;
+	rknn_input				inputs[1];
+	rknn_tensor_attr		*output_attrs;
+	float					scale_w;
+	float					scale_h;
 } demo_context_t;
 
 #ifndef CAM_STATIC_FPS_CALCULATION

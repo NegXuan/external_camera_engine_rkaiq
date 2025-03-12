@@ -120,6 +120,7 @@ include_directories(
     demo/include/rga
     demo/include/libdrm
     demo/include/libmpi
+    demo/include/opencv/build/lib
     demo/drmDsp
     demo/iio/include
     ${RK_AIQ_INCLUDE_DIR}
@@ -129,7 +130,7 @@ include_directories(
     ${RK_AIQ_HEADER_DIR}
     )
 
-set (DIR_SRCS demo/rkisp_demo.cpp)
+set (DIR_SRCS demo/rkisp_demo.cpp demo/postprocess.cc)
 
 if (libdrm_FOUND OR LOCAL_DRM_LIB_FOUND)
     set(DIR_SRCS
@@ -210,7 +211,7 @@ endif()
 add_executable(rkisp_demo ${DIR_SRCS})
 if (libdrm_FOUND)
     target_link_libraries(rkisp_demo rockit drm ${RK_AIQ_LIB} ${IIO_LIBS}
-        ${SMARTIR_LIB} ${ISPFEC_LIB})
+		${SMARTIR_LIB} ${ISPFEC_LIB})
 else()
     target_link_libraries(rkisp_demo ${RK_AIQ_LIB} ${IIO_LIBS} ${SMARTIR_LIB} ${LOCAL_DRM_LIB} ${ISPFEC_LIB})
 endif()
@@ -239,6 +240,34 @@ else ()
 endif()
 target_link_libraries(rkisp_demo
     m)
+
+
+set(OpenCV_DIR "${PROJECT_SOURCE_DIR}/demo/include/opencv/build")
+find_package(OpenCV REQUIRED PATHS ${OpenCV_DIR} NO_DEFAULT_PATH)
+if(OpenCV_FOUND)
+    include_directories(${OpenCV_INCLUDE_DIRS} "${PROJECT_SOURCE_DIR}/demo/include/opencv/include/opencv4")
+    target_link_libraries(rkisp_demo ${OpenCV_LIBS} )
+else()
+    message(FATAL_ERROR "OpenCV not found.")
+endif()
+
+#for NPU
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wl,--allow-shlib-undefined")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11 -Wl,--allow-shlib-undefined")
+
+set(RKNN_API_PATH ${PROJECT_SOURCE_DIR}/demo/include/librknn/librknn_api)
+if (CMAKE_C_COMPILER MATCHES "aarch64")
+  set(LIB_ARCH aarch64)
+else()
+  set(LIB_ARCH armhf)
+endif()
+set(RKNN_RT_LIB ${RKNN_API_PATH}/${LIB_ARCH}/librknnrt.so)
+include_directories(${RKNN_API_PATH}/include)
+include_directories(${PROJECT_SOURCE_DIR}/demo/include/librknn/3rdparty)
+target_link_libraries( rkisp_demo
+  ${RKNN_RT_LIB}
+)
+
 
 install(TARGETS rkisp_demo
 	RUNTIME DESTINATION /usr/bin)

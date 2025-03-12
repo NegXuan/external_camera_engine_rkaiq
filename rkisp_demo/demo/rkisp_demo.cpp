@@ -44,6 +44,13 @@
 #include "rga.h"
 #endif
 
+//For RKNN
+#include "RgaUtils.h"
+#include "im2d.h"
+#include "postprocess.h"
+#include "rknn_api.h"
+
+
 #define CLEAR(x) memset(&(x), 0, sizeof(x))
 #define FMT_NUM_PLANES 1
 
@@ -67,6 +74,11 @@
 #include <xf86drmMode.h>
 #include <libdrm/drm_mode.h>
 #include <drm_fourcc.h>
+#include <opencv2/opencv.hpp>
+
+static unsigned char* model_data;
+static bool npu_IsNoReady = false;
+static cv::Mat img;
 
 #define FEC_MAX		2	//FEC max number, up to 2 for RK3588
 
@@ -374,6 +386,248 @@ static void errno_exit(demo_context_t *ctx, const char *s)
     //exit(EXIT_FAILURE);
 }
 
+static void dump_tensor_attr(rknn_tensor_attr* attr)
+{
+  printf("  index=%d, name=%s, n_dims=%d, dims=[%d, %d, %d, %d], n_elems=%d, size=%d, fmt=%s, type=%s, qnt_type=%s, "
+         "zp=%d, scale=%f\n",
+         attr->index, attr->name, attr->n_dims, attr->dims[0], attr->dims[1], attr->dims[2], attr->dims[3],
+         attr->n_elems, attr->size, get_format_string(attr->fmt), get_type_string(attr->type),
+         get_qnt_type_string(attr->qnt_type), attr->zp, attr->scale);
+}
+
+double __get_us(struct timeval t) { return (t.tv_sec * 1000000 + t.tv_usec); }
+
+static unsigned char* load_data(FILE* fp, size_t ofst, size_t sz)
+{
+	unsigned char* data;
+	int            ret;
+
+	data = NULL;
+
+	if (NULL == fp) {
+		return NULL;
+	}
+
+	ret = fseek(fp, ofst, SEEK_SET);
+	if (ret != 0) {
+		printf("blob seek failure.\n");
+		return NULL;
+	}
+
+	data = (unsigned char*)malloc(sz);
+	if (data == NULL) {
+		printf("buffer malloc failure.\n");
+		return NULL;
+	}
+	ret = fread(data, 1, sz, fp);
+	return data;
+}
+
+
+static unsigned char* load_model(const char* filename, int* model_size)
+{
+	FILE*          fp;
+	unsigned char* data;
+
+	fp = fopen(filename, "rb");
+	if (NULL == fp) {
+		printf("Open file %s failed.\n", filename);
+		return NULL;
+	}
+
+	fseek(fp, 0, SEEK_END);
+	int size = ftell(fp);
+
+	data = load_data(fp, 0, size);
+
+	fclose(fp);
+
+	*model_size = size;
+	return data;
+}
+
+/*init npu model*/
+int NPU_rknnInit(demo_context_t *main_ctx)
+{
+	printf("loading mode...\n");
+	int model_data_size = 0;
+	const char *model_name = "retinaface.rknn";
+	//const char *model_name = "yolov8n.rknn";
+	model_data = load_model(model_name, &model_data_size);
+
+	/*-----npu process ------*/
+	int ret = rknn_init(&main_ctx->rknn_ctx, model_data, model_data_size, 0, NULL);
+	if (ret < 0) {
+		printf("rknn_init error ret=%d\n", ret);
+		return 1;
+	}
+
+	rknn_sdk_version version;
+	ret = rknn_query(main_ctx->rknn_ctx, RKNN_QUERY_SDK_VERSION, &version, sizeof(rknn_sdk_version));
+	if (ret < 0) {
+		printf("rknn_init error ret=%d\n", ret);
+		return 1;
+	}
+	printf("sdk version: %s driver version: %s\n", version.api_version, version.drv_version);
+
+	ret = rknn_query(main_ctx->rknn_ctx, RKNN_QUERY_IN_OUT_NUM, &main_ctx->io_num, sizeof(main_ctx->io_num));
+	if (ret < 0) {
+		printf("rknn_init error ret=%d\n", ret);
+		return 1;
+	}
+	printf("model input num: %d, output num: %d\n", main_ctx->io_num.n_input, main_ctx->io_num.n_output);
+
+	rknn_tensor_attr input_attrs[main_ctx->io_num.n_input];
+	memset(input_attrs, 0, sizeof(input_attrs));
+	for (int i = 0; i < main_ctx->io_num.n_input; i++) {
+		input_attrs[i].index = i;
+		ret = rknn_query(main_ctx->rknn_ctx, RKNN_QUERY_INPUT_ATTR, &(input_attrs[i]), sizeof(rknn_tensor_attr));
+		if (ret < 0) {
+			printf("rknn_query RKNN_QUERY_INPUT_ATTR error ret=%d\n", ret);
+		}
+		dump_tensor_attr(&(input_attrs[i]));
+	}
+
+	main_ctx->output_attrs = (rknn_tensor_attr*)malloc(main_ctx->io_num.n_output * sizeof(rknn_tensor_attr));
+	memset(main_ctx->output_attrs, 0, sizeof(main_ctx->output_attrs));
+	for (int i = 0; i < main_ctx->io_num.n_output; i++) {
+		main_ctx->output_attrs[i].index = i;
+		ret = rknn_query(main_ctx->rknn_ctx, RKNN_QUERY_OUTPUT_ATTR, &(main_ctx->output_attrs[i]), sizeof(rknn_tensor_attr));
+		dump_tensor_attr(&(main_ctx->output_attrs[i]));
+	}
+
+	if (input_attrs[0].fmt == RKNN_TENSOR_NCHW) {
+		printf("model is NCHW input fmt\n");
+		main_ctx->channel = input_attrs[0].dims[1];
+		main_ctx->rknn_width   = input_attrs[0].dims[2];
+		main_ctx->rknn_height  = input_attrs[0].dims[3];
+	} else {
+		printf("model is NHWC input fmt\n");
+		main_ctx->rknn_width   = input_attrs[0].dims[1];
+		main_ctx->rknn_height  = input_attrs[0].dims[2];
+		main_ctx->channel = input_attrs[0].dims[3];
+	}
+
+	printf("model input height=%d, width=%d, channel=%d\n", main_ctx->rknn_height, main_ctx->rknn_width, main_ctx->channel);
+
+	memset(main_ctx->inputs, 0, sizeof(main_ctx->inputs));
+	main_ctx->inputs[0].index        = 0;
+	main_ctx->inputs[0].type         = RKNN_TENSOR_UINT8;
+	main_ctx->inputs[0].size         = main_ctx->rknn_width * main_ctx->rknn_height * main_ctx->channel;
+	main_ctx->inputs[0].fmt          = RKNN_TENSOR_NHWC;
+	main_ctx->inputs[0].pass_through = 0;
+
+	printf("NPU init finish...\n");
+	return 0;
+}
+
+
+static void *  NPU_SetCropPosition(void *arg)
+{
+	printf("=====NPU_process start=====\n");
+	struct timeval start_time, stop_time;
+	demo_context_t *main_ctx = (demo_context_t *)arg;
+	char text[256];
+	while(1)
+	{
+		while(npu_IsNoReady == false)	//wait for FEC1 process thread set npu_IsNoReady to true, mean npu start working
+		{
+			usleep(1);
+			if(fec1_isFinish)
+				goto finish;
+		}
+		TEST_VENC_CTX_S *venc_ctx = &main_ctx->venc_ctx;
+		int border = 0;
+		int ret = 0, i = 0;
+		std::vector<float>    out_scales;
+		std::vector<int32_t>  out_zps;
+		const float    nms_threshold      = NMS_THRESH;
+		//const float    box_conf_threshold = BOX_THRESH;
+		const float    box_conf_threshold = 0.3;
+		detect_result_group_t detect_result_group;
+		static int x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+		static int point_1_x = 0, point_2_x = 0, point_3_x = 0, point_4_x = 0, point_5_x = 0;
+		static int point_1_y = 0, point_2_y = 0, point_3_y = 0, point_4_y = 0, point_5_y = 0;
+
+		rknn_output outputs[main_ctx->io_num.n_output];
+		memset(outputs, 0, sizeof(outputs));
+		for (int i = 0; i < main_ctx->io_num.n_output; i++) {
+			if (i != 1)
+				outputs[i].want_float = 0;
+			else
+				outputs[i].want_float = 1;
+		}
+
+		int img_width  = img.cols;
+		int img_height = img.rows;
+
+		main_ctx->scale_w = (float)main_ctx->rknn_width / img_width;
+		main_ctx->scale_h = main_ctx->scale_w;
+
+		cv::Mat resize_img;
+		cv::resize(img, resize_img, cv::Size(640, 360));
+		cv::copyMakeBorder(resize_img, resize_img, 0, 280, 0, 0, cv::BorderTypes::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
+		main_ctx->inputs[0].buf = resize_img.data;
+
+		ret = rknn_inputs_set(main_ctx->rknn_ctx, main_ctx->io_num.n_input, main_ctx->inputs);	 //?
+		gettimeofday(&stop_time, NULL);
+
+		ret = rknn_run(main_ctx->rknn_ctx, NULL);
+		gettimeofday(&stop_time, NULL);
+
+		ret = rknn_outputs_get(main_ctx->rknn_ctx, main_ctx->io_num.n_output, outputs, NULL);
+
+		for (i = 0; i < main_ctx->io_num.n_output; ++i) {
+			out_scales.push_back(main_ctx->output_attrs[i].scale);
+			out_zps.push_back(main_ctx->output_attrs[i].zp);
+		}
+		post_process((int8_t*)outputs[0].buf, (float*)outputs[1].buf, (int8_t*)outputs[2].buf, main_ctx->rknn_height, main_ctx->rknn_width,
+					box_conf_threshold, nms_threshold, main_ctx->scale_w, main_ctx->scale_h, out_zps, out_scales, &detect_result_group);
+
+		for (i = 0; i < detect_result_group.count; i++) {
+			detect_result_t* det_result = &(detect_result_group.results[i]);
+			sprintf(text, "%s %.1f%%", det_result->name, det_result->prop * 100);
+			printf("%s @ (%d %d %d %d) %f\n", det_result->name, det_result->box.left, det_result->box.top,
+					det_result->box.right, det_result->box.bottom, det_result->prop);
+			x1 = det_result->box.left;
+			y1 = det_result->box.top;
+			x2 = det_result->box.right;
+			y2 = det_result->box.bottom;
+
+			point_1_x = det_result->point.point_1_x;
+			point_1_y = det_result->point.point_1_y;
+			point_2_x = det_result->point.point_2_x;
+			point_2_y = det_result->point.point_2_y;
+			point_3_x = det_result->point.point_3_x;
+			point_3_y = det_result->point.point_3_y;
+			point_4_x = det_result->point.point_4_x;
+			point_4_y = det_result->point.point_4_y;
+			point_5_x = det_result->point.point_5_x;
+			point_5_y = det_result->point.point_5_y;
+
+			rectangle(img, cv::Point(x1, y1), cv::Point(x2, y2), cv::Scalar(255, 0, 0, 255), 3);
+			putText(img, text, cv::Point(x1, y1 + 12), cv::FONT_HERSHEY_SIMPLEX, 0.5, cv::Scalar(0, 0, 0));
+			circle(img, cv::Point(point_1_x, point_1_y), 2, cv::Scalar(255, 0, 0), -1);
+			circle(img, cv::Point(point_2_x, point_2_y), 2, cv::Scalar(0, 255, 0), -1);
+			circle(img, cv::Point(point_3_x, point_3_y), 2, cv::Scalar(0, 0, 255), -1);
+			circle(img, cv::Point(point_4_x, point_4_y), 2, cv::Scalar(0, 255, 255), -1);
+			circle(img, cv::Point(point_5_x, point_5_y), 2, cv::Scalar(255, 0, 255), -1);
+		}
+		main_ctx->venc_ctx.crop_x = point_3_x - 960;
+		main_ctx->venc_ctx.crop_y = point_3_y;
+
+		ret = rknn_outputs_release(main_ctx->rknn_ctx, main_ctx->io_num.n_output, outputs);
+
+		npu_IsNoReady = false;
+		gettimeofday(&stop_time, NULL);
+	}
+
+finish:
+	printf("=====npu set crop position end=====\n");
+	npu_IsNoReady = false;
+	return 0;
+}
+
 static int xioctl(int fh, int request, void *arg)
 {
     int r;
@@ -449,6 +703,7 @@ static void * Fec1ProcessFrame(void *arg)
 		int i = ctx->buf1.index, dstFd = g_drm_buf_pic_out.dmabuf_fd;
 		rk_ispfec_api_process(g_ispfec_ctx1, ctx->buffers[i].export_fd, dstFd);
 		void* p = g_drm_buf_pic_out.map;
+
 #ifdef CONFIG_MPI
 		pthread_mutex_lock(&ctx->data_mutex);
 		ctx->venc_ctx.stViFrame.stVFrame.pMbBlk = RK_MPI_MB_GetMB(ctx->venc_ctx.stPool, ctx->venc_ctx.u32SrcSize, RK_TRUE);
@@ -484,6 +739,7 @@ static int read_frame(demo_context_t *ctx)
     int i, bytesused;
     int buf_fd = -1;
     void* buf_addr = NULL;
+	void *npu_buf;
 
     CLEAR(buf);
 
@@ -556,6 +812,32 @@ static int read_frame(demo_context_t *ctx)
         drmDspFrame(ctx->width, ctx->height, dispWidth, dispHeight, buf_fd, buf_addr, DRM_FORMAT_NV12);
     }
 
+	while(npu_IsNoReady)
+		usleep(1);
+	/*-----img format change-----*/
+	npu_buf = g_drm_buf_pic_out.map;
+	cv::Mat yuyv_mat(ctx->venc_ctx.height * 3 / 2, ctx->venc_ctx.width, CV_8UC1, npu_buf);
+
+	if (yuyv_mat.empty()) {
+		std::cerr << "Failed to get raw image!"<< std::endl;
+	    return 0;
+	}
+	// 转换为BGR
+	cv::Mat bgr_mat;
+	cv::cvtColor(yuyv_mat, bgr_mat, cv::COLOR_YUV2BGR_NV12);
+
+	if (bgr_mat.empty()) {
+		std::cerr << "Failed to get bgr image!"<< std::endl;
+	    return 0;
+	}
+
+	if (bgr_mat.cols <= 0 || bgr_mat.rows <= 0) {
+		std::cerr << "Invalid image size!" << std::endl;
+	    return 0;
+	}
+	cv::copyMakeBorder(bgr_mat, img, 0, 1680, 0, 0, cv::BorderTypes::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
+	npu_IsNoReady = true;	//star npu
+
     if (-1 == xioctl(ctx->fd, VIDIOC_QBUF, &buf))	//release buffer
         errno_exit(ctx, "VIDIOC_QBUF");
 
@@ -568,12 +850,12 @@ static RK_U32 unit_test_get_size(TEST_VENC_CTX_S *venc_ctx);
 
 static void mainloop(demo_context_t *ctx)
 {
-
-	pthread_t fec1_process_thread, fec2_process_thread;
+	pthread_t fec1_process_thread, fec2_process_thread, NPU_process_thread;
     pthread_create(&fec1_process_thread, NULL, Fec1ProcessFrame, (void *)ctx);
 #if (FEC_MAX == 2)
     pthread_create(&fec2_process_thread, NULL, Fec2ProcessFrame, (void *)ctx);
 #endif
+	pthread_create(&NPU_process_thread, NULL, NPU_SetCropPosition, (void *)ctx);
 
 #ifdef CONFIG_MPI
 	RK_S32 s32Ret;
@@ -599,12 +881,12 @@ static void mainloop(demo_context_t *ctx)
 			ctx->fec_num = 1;		//=0, use FEC1
 		//printf("=====Frame number is :%d =====\n", ctx->frame_count+1);
 		read_frame(ctx);
-        XCAM_STATIC_FPS_CALCULATION(rkisp_demo, 30);
+        XCAM_STATIC_FPS_CALCULATION(rkisp_demo, 60);
     }
 
 	while(!fec1_isReady)	//fec1 finish job, status is ready
 	{
-		usleep(5*1000);	//wait 5ms check fec ready or not
+		usleep(1*1000);	//wait 5ms check fec ready or not
 		if(fec1_isReady)
 			fec1_isFinish = true;
 	}
@@ -612,11 +894,12 @@ static void mainloop(demo_context_t *ctx)
 #if (FEC_MAX == 2)
 	while(!fec2_isReady)	//fec2 finish job, status is ready
 	{
-		usleep(5*1000);	//wait 5ms check fec ready or not
+		usleep(1*1000);	//wait 5ms check fec ready or not
 		if(fec2_isReady)
 			fec2_isFinish = true;
 	}
 #endif
+
 }
 
 static void stop_capturing(demo_context_t *ctx)
@@ -1105,6 +1388,19 @@ static void deinit(demo_context_t *ctx)
 
     if (ctx->fp)
         fclose(ctx->fp);
+
+	if (ctx->output_attrs)
+		free(ctx->output_attrs);
+
+	if (ctx->rknn_ctx)
+	{
+		deinitPostProcess();
+		rknn_destroy(ctx->rknn_ctx);
+	}
+
+	if (model_data) {
+		free(model_data);
+	}
 }
 
 static void signal_handle(int signo)
@@ -1655,16 +1951,9 @@ restart:
 }
 
 #ifdef CONFIG_MPI
-/*
-void Test_GetCropPosition(int *x, int *y)
-{
-	*x=10;
-	*y=10;
-	if (*x >= 1920)
-		*x = 1919;
-	if (*y >= 1080)
-		*y = 1079;
-}*/
+#define FORCE_DISTANCE 500	//移动距离达到时，强制切换裁剪区域
+#define MOVE_STEP 5		//镜头移动步长
+#define KEEP_STEP 5		//镜头保持不变的范围
 
 void VencCropFrame(TEST_VENC_CTX_S * venc_ctx)
 {
@@ -1673,37 +1962,55 @@ void VencCropFrame(TEST_VENC_CTX_S * venc_ctx)
 
 	memset(&stParam, 0, sizeof(VENC_CHN_PARAM_S));
 
-	static unsigned int calX = 0;
-	static unsigned int calY = 0;
+	static unsigned int old_x = 0;
+	static unsigned int old_y = 0;
+	int dstx = 0, dsty = 0;
 
 	RK_MPI_VENC_GetChnParam(venc_ctx->stVencCfg[1].s32ChnId, &stParam);
-	//Test_GetCropPosition(&calX, &calY);
 
+	//set x&y border
+	if ( venc_ctx->crop_x < 0)
+		venc_ctx->crop_x = 0;
+	else if ( venc_ctx->crop_x >= venc_ctx->width / 2 )
+		venc_ctx->crop_x = venc_ctx->width / 2 - 1;
+
+	if ( venc_ctx->crop_y < 0)
+		venc_ctx->crop_y = 0;
+	else if ( venc_ctx->crop_y >= venc_ctx->height / 2 )
+		venc_ctx->crop_y = venc_ctx->height / 2 - 1;
+
+	dstx = venc_ctx->crop_x - old_x;
+	dstx = abs(dstx);
+	if( venc_ctx->crop_x > old_x && dstx > KEEP_STEP && dstx < FORCE_DISTANCE)
+		venc_ctx->crop_x = old_x + MOVE_STEP;
+	else if( venc_ctx->crop_x < old_x && dstx > KEEP_STEP && dstx < FORCE_DISTANCE)
+		venc_ctx->crop_x = old_x - MOVE_STEP;
+	else if( dstx <= KEEP_STEP )
+		venc_ctx->crop_x = old_x;
+
+	old_x = venc_ctx->crop_x;
+
+	dsty = venc_ctx->crop_y - old_y;
+	dsty = abs(dsty);
+	if( venc_ctx->crop_y > old_y && dsty > KEEP_STEP && dsty < FORCE_DISTANCE)
+		venc_ctx->crop_y = old_y + MOVE_STEP;
+	else if( venc_ctx->crop_y < old_y && dsty > KEEP_STEP && dsty < FORCE_DISTANCE)
+		venc_ctx->crop_y = old_y - MOVE_STEP;
+	else if( dsty <= KEEP_STEP )
+		venc_ctx->crop_y = old_y;
+
+	old_y = venc_ctx->crop_y;
+
+	printf("-----test: cropx=%d, cropy=%d-----\n", venc_ctx->crop_x, venc_ctx->crop_y);
 
 	stParam.stCropCfg.enCropType = VENC_CROP_ONLY;
-    //stParam.stCropCfg.stCropRect.s32X = 960+2*index;
-    //stParam.stCropCfg.stCropRect.s32Y = 540+2*index;
-    stParam.stCropCfg.stCropRect.s32X = calX;
-    stParam.stCropCfg.stCropRect.s32Y = calY;
+    stParam.stCropCfg.stCropRect.s32X = venc_ctx->crop_x;
+    stParam.stCropCfg.stCropRect.s32Y = venc_ctx->crop_y;
 	stParam.stCropCfg.stCropRect.u32Width = 1920;
     stParam.stCropCfg.stCropRect.u32Height = 1080;
 
 	RK_MPI_VENC_SetChnParam(venc_ctx->stVencCfg[1].s32ChnId, &stParam);
 
-	if ((calX < 1920) && (calY == 0))
-		calX += 2;
-	else if ((calX == 1920) && (calY < 1080))
-		calY += 1;
-	else if ((calY == 1080) && (calX <= 1920) && (calX > 0))
-		calX -= 2;
-	else if ((calX == 0) && (calY <= 1080))
-		calY -= 1;
-}
-
-static RK_U64 GetNowUs() {
-    struct timespec time = {0, 0};
-    clock_gettime(CLOCK_MONOTONIC, &time);
-    return (RK_U64)time.tv_sec * 1000000 + (RK_U64)time.tv_nsec / 1000; /* microseconds */
 }
 
 static void * VencChnGetFrame(void *arg) {
@@ -1714,7 +2021,7 @@ static void * VencChnGetFrame(void *arg) {
     void *pData = RK_NULL;
     TEST_VENC_CTX_S *venc_ctx = (TEST_VENC_CTX_S*)arg;
     RK_S32 u32DstCount = ((venc_ctx->enMode == TEST_VI_MODE_BIND_VENC_MULTI) ? 2 : 1);
-	printf("=====vencGetFrame start =====");
+	printf("=====vencGetFrame start =====\n");
     while (loopCnt < venc_ctx->loopCountSet) {
 		//printf("line:%d  loopCountSet: %u\n", __LINE__, loopCnt);
 		VencCropFrame(venc_ctx);
@@ -1728,7 +2035,6 @@ static void * VencChnGetFrame(void *arg) {
                     fwrite(pData, 1, venc_ctx->stFrame[i].pstPack->u32Len, venc_ctx->stVencCfg[i].fp);
                     fflush(venc_ctx->stVencCfg[i].fp);
                 }
-                RK_U64 nowUs = GetNowUs();
 
 				s32Ret = RK_MPI_VENC_ReleaseStream(venc_ctx->stVencCfg[i].s32ChnId, &venc_ctx->stFrame[i]);
                 if (s32Ret != RK_SUCCESS) {
@@ -1737,7 +2043,7 @@ static void * VencChnGetFrame(void *arg) {
             } else {
                 printf("RK_MPI_VENC_GetFrame fail %x", s32Ret);
             }
-        } 
+        }
 		loopCnt++;
     }
 	printf("=====get frame finish=====\n");
@@ -1782,8 +2088,8 @@ static void init_venc_cts_s(demo_context_t *main_ctx)
     venc_ctx->u32GopSize = 60;
     venc_ctx->maxWidth = 0;
     venc_ctx->maxHeight = 0;
-	venc_ctx->width = 3840;
-	venc_ctx->height = 2160;
+	venc_ctx->width = main_ctx->width;
+	venc_ctx->height = main_ctx->height;
 	venc_ctx->channelId = 0;
 	venc_ctx->devId = 0;
 	venc_ctx->bSvc = RK_FALSE;
@@ -1806,6 +2112,9 @@ static void init_venc_cts_s(demo_context_t *main_ctx)
     venc_ctx->stViFrame.stVFrame.u32Height = venc_ctx->height;
     venc_ctx->stViFrame.stVFrame.u32VirWidth = venc_ctx->width;
     venc_ctx->stViFrame.stVFrame.u32VirHeight = venc_ctx->height;
+
+	venc_ctx->crop_x = 0;
+	venc_ctx->crop_y = 0;
 }
 
 void init_venc_cfg(TEST_VENC_CTX_S *ctx, RK_U32 u32Ch, RK_CODEC_ID_E enType) {
@@ -1833,8 +2142,8 @@ void init_venc_cfg(TEST_VENC_CTX_S *ctx, RK_U32 u32Ch, RK_CODEC_ID_E enType) {
     ctx->stVencCfg[u32Ch].stAttr.stRcAttr.stH264Cbr.u32Gop = ctx->u32GopSize;
     ctx->stVencCfg[u32Ch].stAttr.stVencAttr.u32MaxPicWidth = ctx->maxWidth;
     ctx->stVencCfg[u32Ch].stAttr.stVencAttr.u32MaxPicHeight = ctx->maxHeight;
-    ctx->stVencCfg[u32Ch].stAttr.stVencAttr.u32PicWidth = ctx->width;
-    ctx->stVencCfg[u32Ch].stAttr.stVencAttr.u32PicHeight = ctx->height;
+    ctx->stVencCfg[u32Ch].stAttr.stVencAttr.u32PicWidth = 3840;//ctx->width;
+    ctx->stVencCfg[u32Ch].stAttr.stVencAttr.u32PicHeight = 2160;//ctx->height;
     ctx->stVencCfg[u32Ch].stAttr.stVencAttr.u32VirWidth = ctx->width;
     ctx->stVencCfg[u32Ch].stAttr.stVencAttr.u32VirHeight = ctx->height;
     ctx->stVencCfg[u32Ch].stAttr.stVencAttr.u32StreamBufCnt = 5;
@@ -1876,9 +2185,9 @@ static RK_S32 create_venc(TEST_VENC_CTX_S *ctx, RK_U32 u32Ch) {
 	RK_MPI_VENC_GetChnParam(ctx->stVencCfg[u32Ch].s32ChnId, &stParam);
 
     stParam.stFrameRate.bEnable = RK_TRUE;
-    stParam.stFrameRate.s32SrcFrmRateNum = 60;
+    stParam.stFrameRate.s32SrcFrmRateNum = 20;
     stParam.stFrameRate.s32SrcFrmRateDen = 1;
-    stParam.stFrameRate.s32DstFrmRateNum = 60;
+    stParam.stFrameRate.s32DstFrmRateNum = 20;
     stParam.stFrameRate.s32DstFrmRateDen = 1;
 
 	RK_MPI_VENC_SetChnParam(ctx->stVencCfg[u32Ch].s32ChnId, &stParam);
@@ -2004,6 +2313,11 @@ int main(int argc, char **argv)
         .orpStop = false,
         .orpStopped = false,
         .camGroup = false,
+		.io_num = NULL,
+		.channel = 3,
+		.rknn_width = 0,
+		.rknn_height = 0,
+		.inputs = NULL,
     };
 
 	pthread_mutex_init(&main_ctx.mutex, NULL);
@@ -2012,6 +2326,12 @@ int main(int argc, char **argv)
         main_ctx.rawBufs[i].vaddr = NULL;
 
     parse_args(argc, argv, &main_ctx);
+
+	if (NPU_rknnInit(&main_ctx))
+	{
+		printf("NPU init failed\n");
+		return -1;
+	}
 
 #ifdef CONFIG_MPI
 	int s32Ret;
@@ -2035,6 +2355,7 @@ int main(int argc, char **argv)
     pthread_create(&venc_getframe_thread, RK_NULL, VencChnGetFrame, (void *)&main_ctx.venc_ctx);
 
 #endif
+
 
 #if ISPDEMO_ENABLE_DRM
     if (main_ctx.vop) {
